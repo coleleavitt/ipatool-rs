@@ -125,11 +125,41 @@ ipatool decrypt <bundle-id | app-id | url | path/to/app.ipa> [-b ID] [-i N] [-o 
 - Every Mach-O in the output is checked before it is written: one left with `cryptid` != 0 or
   a zero-filled encrypted region fails the command and lists the binaries.
 
-Only offline decryption is implemented (no credential minting, no on-device fallback). The
-decryption lives in the separate crate `ipatool-decrypt`, a Rust port of ipadecrypt's
-`internal/fairplay` ([londek/ipadecrypt](https://github.com/londek/ipadecrypt), MIT), which
+When the offline decryptor cannot decrypt an app, `ipatool decrypt` falls back to decrypting
+it on a jailbroken device (the device side of ipadecrypt, ported in the same `ipatool-decrypt`
+crate; see `PLAN.md`'s "Device-side decryption" section). Nothing ran on a real device during
+the port: the SSH layer, the mint and the fallback are verified against a fake device in
+`crates/ipatool-decrypt/tests` (a real local OpenSSH server with fake device tools).
+
+```sh
+# One time per account, on the jailbroken device: mint the credentials and check the device.
+# Device options are saved as device.json in the state directory; the SSH password (also the
+# sudo password) comes from IPATOOL_DEVICE_PASSWORD or a prompt, never from a file. Keys,
+# ssh-agent and ~/.ssh/config Host entries are picked up like OpenSSH does.
+ipatool decrypt-bootstrap --device-host <host|alias> [--device-port N] [--device-user root] \
+    [--device-key ~/.ssh/id_ed25519] [--device-usb[=true] [--device-udid UDID]] [--remint]
+
+# Per app; also automatic when offline decryption fails and a device is configured.
+ipatool decrypt <app.ipa> --on-device          # or --no-on-device to forbid the fallback
+    [--force-uninstall | --no-uninstall] [--patch-device-type] [--skip-appex]
+    [--no-verify | --extra-verify]
+```
+
+- `decrypt-bootstrap` mints the account's 16-byte credential (and its Apple Arcade credential
+  when an Arcade app of the account is installed) with fairplay-decrypt's device programs,
+  built from source by `scripts/build-credential-tools.sh` and embedded in the crate; see
+  `crates/ipatool-decrypt/device/README.md`.
+- The fallback installs the (patched) IPA with AppSync Unified + `appinst`, runs ipadecrypt's
+  helper to dump the decrypted pages, assembles the output from the *unpatched* source IPA
+  (so a lowered `MinimumOSVersion` or stripped Watch app never reach it, ipadecrypt #19),
+  verifies it and uninstalls the app again unless told otherwise.
+
+The decryption lives in the separate crate `ipatool-decrypt`, a Rust port of ipadecrypt's
+`internal/fairplay`, `internal/credmint`, `internal/device` and `internal/pipeline`
+([londek/ipadecrypt](https://github.com/londek/ipadecrypt), MIT), which
 itself ports [EthanArbuckle/fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt)
-(GPL-3). That crate is licensed **GPL-3.0-or-later**, so a binary built with the `decrypt`
+(GPL-3; its `credential-retrieval` programs are the mint's device side). That crate is
+licensed **GPL-3.0-or-later**, so a binary built with the `decrypt`
 feature is GPL-3. The default build does not enable the feature and does not link the GPL
 crate, so it stays MIT. The release workflow builds without the feature.
 

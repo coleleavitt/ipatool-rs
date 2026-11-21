@@ -872,6 +872,113 @@ fairplay-decrypt's Python. The crate stays GPL-3.0-or-later; ipadecrypt's MIT no
   the iOS-26-only 0-byte-`.supf` shape, Arcade (no Arcade credential exists here), Watch apps
   and `--keep-watch` (none of the owned apps ship one), and verification failures.
 
+### Device-side decryption: minting and the on-device fallback (branch `decrypt-device`)
+
+Branch `decrypt-device`. The rest of ipadecrypt (commit 7c82f86): the SSH layer, credential
+minting (`internal/credmint`, itself a port of fairplay-decrypt's `retrieve.py`), and the
+on-device fallback (`internal/device`, `internal/pipeline`, `helper/*.c`, `decrypt_device.go`),
+all in the GPL crate `crates/ipatool-decrypt` behind the CLI's `decrypt` feature. **Nothing ran
+on a device**; see "verified" below for what did.
+
+- SSH (`ssh.rs`): `russh` 0.65 + `russh-sftp` (pure Rust, rustls-only like the rest of the
+  repo; `ssh2` would pull libssh2/OpenSSL). One `Remote` for both flows: exec with stdin,
+  exit status, stderr streaming, background commands with a readiness marker (the observer),
+  SFTP upload/download/mkdir_all/chmod. Login in OpenSSH's order: explicit key file
+  (`--device-key`), then ssh-agent (its socket from `IdentityAgent`/`SSH_AUTH_SOCK`), then
+  `~/.ssh/config` `IdentityFile`s, then the default `~/.ssh/id_*`, then the password from
+  `IPATOOL_DEVICE_PASSWORD` or a prompt — ipadecrypt only tried one key then one password,
+  which is why its key login then failed `sudo` (#57: the password was empty and `sudo -S`
+  ate it). `Host` entries of `~/.ssh/config` apply (HostName/Port/User/IdentityFile/
+  IdentityAgent) with saved values winning. Host keys are accepted as ipadecrypt does; a
+  jailbroken device's key changes with every re-jailbreak, so no TOFU store.
+- sudo: a root login runs directly (ipadecrypt prefixed `sudo` even as root, which broke on
+  the jailbreaks without sudo, #27); a non-root login runs `sudo -S -p '' sh -c` with the
+  cached login password, else `IPATOOL_DEVICE_SUDO_PASSWORD`/prompt, and names a missing
+  `sudo`, a login outside the sudoers file (#27) and a rejected password as its own errors.
+- Mint (`credmint/`): the bundle (built from source, below) is uploaded to a fresh
+  `/var/tmp/fp-retrieve-<token>` (RootHide's `jbroot` root honored), fairplayd is restarted,
+  the first installed app with a supported SINF of the account (DSID filter = the SINF `user`
+  atom, from the keychain account) triggers FairPlay, `credential.ios` retrieves the
+  credential, and for Arcade apps `arcade-capture.ios`'s three block snapshots are searched
+  here (table masks in the fairplayd image, every mask/offset/base candidate, checked with
+  the offline decryptor's `derive_work16`). Freya re-signing (suckmyd + ldid), the UDID
+  check (`device-udid` vs `retrieve.py`'s fairplay device ID), the trigger's exit-3 direct
+  launch, `stopRemote`, and full cleanup are ported. Upstream has no tests for any of this.
+- Fallback (`ondevice/`): probe (sw_vers/sysctl/od of launchd/jailbreak classification),
+  `MinimumOSVersion` lowering + `UIDeviceFamily` patching + Watch strip into a temp IPA
+  (`patch_for_install`), appinst/AppSync lookup, install/uninstall (`uicache` + container
+  removal), the helper (name-keyed by its SHA-256, re-signed on Freya), `RunHelperExecs`
+  frame parsing, `assemble` from the **unpatched** source (so no patch reaches the output,
+  #19), and `verify` (source-free checks reuse the offline decryptor's `verify`; `--extra-
+  verify` compares every Mach-O with its source slice byte for byte outside `cryptid` and the
+  decrypted region). The decrypt pipeline hook is `offline_failure_needs_device` + a small
+  `crate::device` module in the CLI: offline failures except a wrong-account credential, an
+  existing output or I/O fall back when a device is configured (the offline decryptor now
+  refuses to write output with binaries left encrypted, so "still encrypted" surfaces as a
+  `Verify` error).
+- Programs: `scripts/build-credential-tools.sh` builds fairplay-decrypt's four programs
+  (`credential-retrieval` at `d81d98b` + ipadecrypt's two patches) and ipadecrypt's helper
+  (`helper/*.c` at 7c82f86) with this repo's iOS cross setup (clang/`ld64.lld`, the
+  iPhoneOS 16.5 SDK of the ios-sys checkout, `ldid`), and signs each with its entitlements.
+  The committed prebuilt set lives in `crates/ipatool-decrypt/device/` with `SHA256SUMS`
+  (chosen over build-time or first-run compilation: CI has no iOS SDK, and ipadecrypt ships
+  prebuilts the same way); a unit test pins the embedded bytes to the sums and checks each
+  program's platform/deployment target/entitlements, `--check` rebuilds and compares. This
+  toolchain's output is byte-identical to itself; it is not to ipadecrypt's prebuilts
+  (different clang/SDK/signer), but the entitlements, deployment targets, imported symbols
+  (except one `strcmp` clang 22 folds away in `driver.ios`) and the two data tables match
+  (`cmp`-identical).
+- CLI: `ipatool decrypt-bootstrap` (chosen over `decrypt mint`: no clash with the bundle-id
+  positional) saves `credential.bin` + `credential.arcade.bin` mode 0600 and `device.json`
+  (no secrets: passwords come from the environment or a prompt, never disk), then checks
+  AppSync/appinst/helper; `decrypt` gains `--on-device`, `--no-on-device`, `--force-uninstall`,
+  `--no-uninstall`, `--patch-device-type`, `--no-verify`, `--extra-verify` (and `--skip-appex`
+  serves both paths), sharing `--device-*` flags with `decrypt-bootstrap`.
+- Deliberate deviations from ipadecrypt: passwords are never written to disk (Go saved them in
+  `config.json`); the Arcade credential is stored once, not per DSID; with `--no-on-device` (or
+  no device configured) a partially-decryptable output is kept with a warning where Go removed
+  it; USB mode starts `iproxy` directly instead of requiring a helper daemon.
+
+Verified (nothing on a device):
+
+- The fake device (`tests/fake-device/start.sh` + `tests/fake_device.rs`, opt-in via
+  `IPATOOL_TEST_FAKE_DEVICE=1` on Linux): a real OpenSSH `sshd` in a user namespace chrooted
+  into a fake iOS layout, with fake `sudo`/`appinst`/`uicache`/`ps`/`sw_vers`/`sysctl` and a
+  `binfmt_misc` handler that runs the uploaded Mach-O programs through a stand-in answering
+  exactly as ipadecrypt's parsing expects (and logging each program's SHA-256). End to end
+  there: password login as root, wrong password → `Auth`, mint (both kinds, DSID filter, UDID
+  mismatch refusal, uploaded programs are the embedded ones, work dirs cleaned up), the full
+  fallback (patched install, helper frames, assembly excluding `SC_Info`, `cryptid` 0,
+  original `Info.plist` kept, verify incl. source compare, uninstall, keep-installed and
+  already-installed paths), encrypted-key login as mobile through a `~/.ssh/config` `Host`
+  entry with the sudo password, agent login (via the CLI), and the three sudo failures (#27).
+- The same fake driven by the built CLI: `decrypt-bootstrap` (saves both files, `--remint`,
+  agent login through saved `device.json`) and `decrypt <ipa> --on-device` (patch → install →
+  helper → assemble → verify → uninstall), checking the output IPA's members.
+- The iOS builds themselves: `scripts/build-credential-tools.sh` builds all five programs on
+  this host; each is arm64 iOS Mach-O `MH_EXECUTE`, deployment target 10.0 (programs,
+  `LC_VERSION_MIN_IPHONEOS`) / 14.0 (helper, `LC_BUILD_VERSION`, platform iOS), signed with
+  exactly the entitlements of fairplay-decrypt's and ipadecrypt's `.entitlements.plist`
+  (checked by parsing each embedded signature's entitlements slot — the host's `ldid` is an
+  `rcodesign` wrapper whose `-e` is missing).
+- Unit tests: SINF parsing/validation, the arcade table-mask search and the inverse table,
+  `fairplay_device_id`, process-list parsing, ssh-config endpoint resolution (host entries,
+  IdentityAgent, USB), shell quoting, sudo-error classification, `@evt` parsing and progress,
+  frame parsing across chunk boundaries, jailbreak/device-family/probe parsing, version
+  comparison, IPA exclusions, patching (incl. the device-family refusal and the unchanged
+  source), app identity/main-exec digest, assembly, verification (still-encrypted, zero-fill,
+  ciphertext-equal cases) and the fallback decision matrix. No ipadecrypt tests exist to port
+  (its repo at 7c82f86 has exactly one, in `internal/fairplay`, ported with the offline work).
+
+Not verified / risks: no real jailbroken device, so the actual FairPlay IOKit flow, the
+helper's task port and memory dumping, appinst's real behavior, Freya re-signing, RootHide's
+`jbroot`, `iproxy` USB mode and Dopamine/palera1n specifics are exercised only through the
+fakes; the stand-in answers what ipadecrypt's parsing code expects, not what the tools really
+print. The committed binaries are signed by the host `ldid` (rcodesign) with `CS_ADHOC` set
+(ipadecrypt's have flag 0x0 from Procursus ldid); if a trust-cache rejects that, rebuild with
+a real ldid. `arcade-capture.ios`'s DER entitlements come from the same signer. The arcade
+search is O(3 · masks · offsets · 256) full `derive_work16` calls, as in Go.
+
 ### Upstream issues (ipadecrypt)
 
 - SUPF format `405` is rejected. Google Home 1.25.1215 (2017) ships it for both binaries.
