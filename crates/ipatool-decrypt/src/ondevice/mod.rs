@@ -116,24 +116,22 @@ pub struct Summary {
     pub progress: String,
 }
 
-/// Whether an offline decryption failure is one the device may handle: every failure
-/// except a credential of another account and the output already existing (ipadecrypt
-/// `attemptOfflineDecrypt`).
+/// Whether an offline decryption failure is one the device may handle (ipadecrypt
+/// `attemptOfflineDecrypt`): a missing Arcade credential, an output whose only problem is
+/// binaries left encrypted, or any decryption failure except a credential of another
+/// account. Filesystem failures and an existing output are not.
 #[must_use]
 pub fn offline_failure_needs_device(error: &crate::Error) -> bool {
     match error {
-        crate::Error::Format(message) => !message.contains("does not decode this SINF"),
+        crate::Error::NoArcadeCredential => true,
+        crate::Error::Verify(verification) => {
+            !verification.still_encrypted.is_empty() && verification.all_zero_crypt.is_empty()
+        }
+        crate::Error::Format(_) | crate::Error::Binary { .. } => {
+            !error.to_string().contains("does not decode this SINF")
+        }
         crate::Error::Io { .. } | crate::Error::OutputExists(_) => false,
     }
-}
-
-/// The Mach-Os of an IPA that are still encrypted, which the offline decryptor had no
-/// records for (the `StillEncrypted` part of ipadecrypt's `Verify`).
-///
-/// # Errors
-/// If the IPA cannot be read.
-pub fn still_encrypted(path: &Path) -> Result<Vec<String>> {
-    Ok(ipa::verify(path, None, false)?.still_encrypted)
 }
 
 /// Decrypts `source` (the encrypted IPA of `bundle_id`) on the device into `output`
@@ -383,12 +381,14 @@ fn verify_output(output: &Path, source: Option<&Path>, skip_app_extensions: bool
     let mut problems: Vec<String> = Vec::new();
     problems.extend(
         result
+            .verification
             .still_encrypted
             .iter()
             .map(|name| format!("{name} still encrypted (cryptid != 0)")),
     );
     problems.extend(
         result
+            .verification
             .all_zero_crypt
             .iter()
             .map(|name| format!("{name} crypt region all zeros")),

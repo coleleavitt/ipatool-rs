@@ -46,7 +46,7 @@ fn inspect(data: &[u8]) -> (u32, (u32, u32), plist::Dictionary) {
             }
             // LC_CODE_SIGNATURE: the superblob, whose slot 5 is the entitlements plist.
             0x1d => {
-                entitlements = Some(signature_entitlements(&data[le32(data, at + 8) as usize..]))
+                entitlements = Some(signature_entitlements(&data[le32(data, at + 8) as usize..]));
             }
             _ => {}
         }

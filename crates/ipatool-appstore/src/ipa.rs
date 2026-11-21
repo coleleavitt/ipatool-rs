@@ -46,26 +46,22 @@ impl IpaReader {
         self.archive.read(header).map(Some)
     }
 
-    /// Writes the IPA to `out`, copying every member with its compressed bytes except the
-    /// ones in `replacements`, whose decompressed contents are written in their place
-    /// (deflated). Member order is preserved.
+    /// The decompressed contents of every member with its name, in central-directory
+    /// order. Each member is read when the iterator reaches it.
+    pub fn members(&self) -> impl Iterator<Item = (&str, io::Result<Vec<u8>>)> {
+        self.archive
+            .files
+            .iter()
+            .map(|file| (file.name.as_str(), self.archive.read(file)))
+    }
+
+    /// Writes the IPA to `out`, copying every member for which `keep` is true with its
+    /// compressed bytes, except the ones in `replacements`, whose decompressed contents
+    /// are written in their place (deflated). Member order is preserved.
     ///
     /// # Errors
     /// If a source member cannot be read or the output cannot be written.
     pub fn rewrite<W: Write>(
-        &self,
-        out: W,
-        replacements: &BTreeMap<String, Vec<u8>>,
-    ) -> io::Result<()> {
-        self.rewrite_with(out, replacements, |_| true)
-    }
-
-    /// [`IpaReader::rewrite`] that also drops the members for which `keep` is false and
-    /// appends the replacements the archive has no member for, in name order.
-    ///
-    /// # Errors
-    /// If a source member cannot be read or the output cannot be written.
-    pub fn rewrite_with<W: Write>(
         &self,
         out: W,
         replacements: &BTreeMap<String, Vec<u8>>,
@@ -93,12 +89,6 @@ impl IpaReader {
             writer.create_raw(header, zipfile::extra_without_zip64(&file.extra))?;
             if !file.name.ends_with('/') {
                 writer.copy_from(raw)?;
-            }
-        }
-        for (name, data) in replacements {
-            if !self.archive.files.iter().any(|file| &file.name == name) {
-                writer.create(name)?;
-                writer.write_all(data)?;
             }
         }
         writer.finish()?;

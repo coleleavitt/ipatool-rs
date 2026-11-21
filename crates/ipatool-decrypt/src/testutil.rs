@@ -81,10 +81,10 @@ pub(crate) fn macho(cryptid: u32, fill: u8) -> Vec<u8> {
     data
 }
 
-fn atom(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+fn atom(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
     let size = u32::try_from(body.len() + 8).expect("small atom");
     let mut out = size.to_be_bytes().to_vec();
-    out.extend_from_slice(kind);
+    out.extend_from_slice(&kind);
     out.extend_from_slice(body);
     out
 }
@@ -106,15 +106,15 @@ pub(crate) fn sinf(credential: [u8; 16], user: [u8; 4], key0: u8) -> Vec<u8> {
     let private = cbc::Encryptor::<Aes128>::new(&key.into(), &iv.into())
         .encrypt_padded_vec::<NoPadding>(&clear);
     let schi = [
-        atom(b"user", &user),
-        atom(b"key ", &[key0, 0, 0, 1]),
-        atom(b"iviv", &iviv),
-        atom(b"name", name),
-        atom(b"priv", &private),
+        atom(*b"user", &user),
+        atom(*b"key ", &[key0, 0, 0, 1]),
+        atom(*b"iviv", &iviv),
+        atom(*b"name", name),
+        atom(*b"priv", &private),
     ]
     .concat();
     atom(
-        b"sinf",
-        &[atom(b"frma", b"game"), atom(b"schi", &schi)].concat(),
+        *b"sinf",
+        &[atom(*b"frma", b"game"), atom(*b"schi", &schi)].concat(),
     )
 }

@@ -1,6 +1,6 @@
-//! Thin and fat Mach-O parsing for verifying decrypted output (ipadecrypt
-//! `internal/macho`): `LC_ENCRYPTION_INFO`, `cryptid != 0`, and picking the slice of a fat
-//! binary that matches a CPU type.
+//! The parts of ipadecrypt's `internal/macho` the source byte-compare needs: reading
+//! `LC_ENCRYPTION_INFO` and picking the slice of a fat binary that matches a CPU type. The
+//! `cryptid` and zero-fill checks are in the crate's `verify` module.
 
 const MAGIC: u32 = 0xfeed_face;
 const MAGIC_64: u32 = 0xfeed_facf;
@@ -198,70 +198,4 @@ pub(crate) fn pick_slice(data: &[u8], cpu: u32, sub: u32) -> Result<&[u8], Strin
         })
         .map(|slice| &data[slice.offset..slice.offset + slice.size])
         .ok_or_else(|| format!("no slice matched cputype=0x{cpu:x} cpusubtype=0x{sub:x}"))
-}
-
-/// Whether any slice has an `LC_ENCRYPTION_INFO` with `cryptid != 0` (`SliceHasCryptid`).
-pub(crate) fn has_cryptid(data: &[u8]) -> Result<bool, String> {
-    match magic(data) {
-        Some(FAT_MAGIC | FAT_CIGAM | FAT_MAGIC_64 | FAT_CIGAM_64) => {
-            for slice in slices(data)? {
-                if slice.size < 4 {
-                    continue;
-                }
-                let bytes = &data[slice.offset..slice.offset + slice.size];
-                let swap = matches!(magic(bytes), Some(CIGAM | CIGAM_64));
-                if thin_has_cryptid(bytes, swap)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
-        Some(MAGIC | MAGIC_64) => thin_has_cryptid(data, false),
-        Some(CIGAM | CIGAM_64) => thin_has_cryptid(data, true),
-        _ => Err("not mach-o".to_owned()),
-    }
-}
-
-fn thin_has_cryptid(data: &[u8], swap: bool) -> Result<bool, String> {
-    let read = if swap { be32 } else { le32 };
-    if data.len() < 28 {
-        return Err("mach_header truncated".to_owned());
-    }
-    let magic = read(data, 0);
-    let is_64 = magic == MAGIC_64 || magic == CIGAM_64;
-    let ncmds = read(data, 16);
-    let sizeofcmds = read(data, 20) as usize;
-    let header_size = if is_64 { 32 } else { 28 };
-    if header_size + sizeofcmds > data.len() {
-        return Err("load commands truncated".to_owned());
-    }
-    if ncmds > 1 << 16 {
-        return Err(format!("implausible ncmds={ncmds}"));
-    }
-    let want = if is_64 {
-        LC_ENCRYPTION_INFO_64
-    } else {
-        LC_ENCRYPTION_INFO
-    };
-    let mut at = header_size;
-    for _ in 0..ncmds {
-        if at + 8 > data.len() {
-            return Err("load cmd truncated".to_owned());
-        }
-        let cmd = read(data, at);
-        let size = read(data, at + 4) as usize;
-        if size < 8 || size > data.len() - at {
-            return Err(format!("bad cmdsize={size}"));
-        }
-        if cmd == want {
-            if size < 20 {
-                return Err("LC_ENCRYPTION_INFO truncated".to_owned());
-            }
-            if read(data, at + 16) != 0 {
-                return Ok(true);
-            }
-        }
-        at += size;
-    }
-    Ok(false)
 }

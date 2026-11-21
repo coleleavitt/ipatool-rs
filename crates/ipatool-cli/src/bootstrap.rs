@@ -11,7 +11,7 @@ use ipatool_decrypt::ssh::{DeviceConfig, Remote};
 use serde_json::json;
 
 use crate::BoxError;
-use crate::decrypt::{ARCADE_CREDENTIAL_FILE_NAME, DEFAULT_CREDENTIAL_FILE_NAME};
+use crate::decrypt::{DEFAULT_ARCADE_CREDENTIAL_FILE_NAME, DEFAULT_CREDENTIAL_FILE_NAME};
 use crate::device::{self as cli_device, DeviceArgs};
 use crate::output::Output;
 
@@ -50,7 +50,7 @@ async fn bootstrap(
     out: &Output,
 ) -> Result<(), BoxError> {
     let credential_path = state.join(DEFAULT_CREDENTIAL_FILE_NAME);
-    let arcade_path = state.join(ARCADE_CREDENTIAL_FILE_NAME);
+    let arcade_path = state.join(DEFAULT_ARCADE_CREDENTIAL_FILE_NAME);
     if dsid.is_none() {
         out.message("no account is logged in; minting from any installed App Store app (log in with `ipatool auth login` to pick one of your account's apps)");
     }

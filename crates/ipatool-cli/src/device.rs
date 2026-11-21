@@ -219,9 +219,6 @@ pub struct OnDeviceArgs {
     /// Add the device's family to the app's device families when the app does not support it.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
     patch_device_type: bool,
-    /// Leave app extensions encrypted on the device.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    skip_appex: bool,
     /// Do not verify the IPA the device decrypted.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
     no_verify: bool,
@@ -247,10 +244,10 @@ impl OnDeviceArgs {
         Ok(())
     }
 
-    fn options(&self, verbose: bool) -> ondevice::Options {
+    fn options(&self, verbose: bool, skip_appex: bool) -> ondevice::Options {
         ondevice::Options {
             verbose,
-            skip_app_extensions: self.skip_appex,
+            skip_app_extensions: skip_appex,
             patch_device_type: self.patch_device_type,
             uninstall: if self.force_uninstall {
                 ondevice::Uninstall::Always
@@ -270,10 +267,12 @@ impl OnDeviceArgs {
     }
 }
 
-/// Decrypts `input` on the device into `output`.
+/// Decrypts `input` on the device into `output`; with `skip_appex` app extensions stay
+/// encrypted.
 pub async fn decrypt_on_device(
     device: &DeviceConfig,
     args: &OnDeviceArgs,
+    skip_appex: bool,
     input: &Path,
     output: &Path,
     interactive: bool,
@@ -289,7 +288,7 @@ pub async fn decrypt_on_device(
         input,
         &bundle_id,
         output,
-        args.options(out.is_verbose()),
+        args.options(out.is_verbose(), skip_appex),
         &OutputLog(out),
     )
     .await;

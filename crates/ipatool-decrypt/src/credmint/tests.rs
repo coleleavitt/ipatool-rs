@@ -117,7 +117,7 @@ fn finds_the_table_masks_of_fairplayd() {
     let masks = arcade::table_masks(&image_with_table(first));
     let want: [u8; 16] = first.map(|byte| byte ^ first[0]);
     assert!(masks.contains(&want), "{masks:?}");
-    assert!(arcade::table_masks(&[0x42; 8192]).is_empty());
+    assert_eq!(arcade::table_masks(&[0x42; 8192]), Vec::<[u8; 16]>::new());
 }
 
 #[test]

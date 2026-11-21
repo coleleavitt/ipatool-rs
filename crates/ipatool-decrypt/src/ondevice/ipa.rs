@@ -286,7 +286,7 @@ pub fn patch_for_install(
         return Ok(result);
     }
     write_ipa(dst, |out| {
-        reader.rewrite_with(out, &replacements, |name| !is_watch_path(name))
+        reader.rewrite(out, &replacements, |name| !is_watch_path(name))
     })?;
     Ok(result)
 }
@@ -345,8 +345,7 @@ pub fn main_executable_sha256(path: &Path) -> Result<(String, String)> {
 }
 
 /// Writes the decrypted IPA (`Assemble`): every member of `src` except the excluded ones,
-/// with the helper's decrypted Mach-Os in place of the encrypted ones (and appended when
-/// the source has no such member).
+/// with the helper's decrypted Mach-Os in place of the encrypted ones.
 ///
 /// # Errors
 /// If the source cannot be read or the output written.
@@ -363,7 +362,7 @@ pub fn assemble(
         .map(|(name, data)| (name.clone(), data.clone()))
         .collect();
     write_ipa(dst, |out| {
-        reader.rewrite_with(out, &substitutes, |name| !is_excluded(name, keep_watch))
+        reader.rewrite(out, &substitutes, |name| !is_excluded(name, keep_watch))
     })
 }
 
@@ -379,36 +378,29 @@ pub struct Mismatch {
 /// What [`verify`] found (`VerifyResult`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VerifyResult {
-    /// Mach-Os scanned.
-    pub scanned: usize,
+    /// The source-free checks: `cryptid` and zero fill.
+    pub verification: crate::Verification,
     /// Mach-Os also compared with the source.
     pub compared: usize,
-    /// Mach-Os with `cryptid != 0`.
-    pub still_encrypted: Vec<String>,
-    /// Mach-Os whose decrypted region is all zeros.
-    pub all_zero_crypt: Vec<String>,
     /// Mach-Os that differ from the source outside the decrypted region.
     pub mismatches: Vec<Mismatch>,
     /// Mach-Os the source does not have.
     pub missing: Vec<String>,
-    /// Mach-Os that did not parse.
-    pub skipped: Vec<String>,
 }
 
 impl VerifyResult {
     /// No still-encrypted, zero-filled or mismatching Mach-O (`OK`).
     #[must_use]
     pub fn ok(&self) -> bool {
-        self.still_encrypted.is_empty()
-            && self.all_zero_crypt.is_empty()
-            && self.mismatches.is_empty()
+        self.verification.ok() && self.mismatches.is_empty()
     }
 }
 
 /// Checks every Mach-O under `Payload/` of `output` (`Verify`): `cryptid` is 0 and the
 /// decrypted region is not all zeros; with `source`, each also matches its source slice
-/// except for the `cryptid` word and the decrypted region. With `skip_app_extensions`,
-/// `.appex` members are ignored.
+/// except for the `cryptid` word and the decrypted region (`--extra-verify`), which then
+/// stands in for the zero-fill check. With `skip_app_extensions`, `.appex` members are
+/// ignored.
 ///
 /// # Errors
 /// If an IPA cannot be read.
@@ -418,41 +410,47 @@ pub fn verify(
     skip_app_extensions: bool,
 ) -> Result<VerifyResult> {
     let out = open(output)?;
-    let src = source.map(open).transpose()?;
-    let source_names: Option<std::collections::HashSet<&str>> =
-        src.as_ref().map(|src| src.names().into_iter().collect());
-    let mut result = VerifyResult::default();
+    let members = out.members().map(|(name, data)| {
+        data.map(|data| (name.to_owned(), data))
+            .map_err(|error| crate::Error::io(format!("read {name}"), error))
+    });
+    let verification = crate::verify::verify_members(members, skip_app_extensions)
+        .map_err(|error| Error::Other(error.to_string()))?;
+    let mut result = VerifyResult {
+        verification,
+        ..VerifyResult::default()
+    };
+    let Some(source) = source else {
+        return Ok(result);
+    };
+    let src = open(source)?;
+    let source_names: std::collections::HashSet<&str> = src.names().into_iter().collect();
+    let unchecked: std::collections::HashSet<String> = result
+        .verification
+        .still_encrypted
+        .iter()
+        .chain(&result.verification.skipped)
+        .cloned()
+        .collect();
     for name in out.names() {
         if !name.starts_with("Payload/")
             || name.ends_with('/')
             || (skip_app_extensions && is_app_extension_path(name))
+            || unchecked.contains(name)
         {
             continue;
         }
         let Some(data) = read(&out, name)?.filter(|data| macho::is_magic(data)) else {
             continue;
         };
-        result.scanned += 1;
-        match macho::has_cryptid(&data) {
-            Err(_) => {
-                result.skipped.push(name.to_owned());
-                continue;
-            }
-            Ok(true) => {
-                result.still_encrypted.push(name.to_owned());
-                continue;
-            }
-            Ok(false) => {}
-        }
-        if let (Some(src), Some(names)) = (&src, &source_names) {
-            if names.contains(name) {
-                compare_with_source(src, name, &data, &mut result)?;
-                continue;
-            }
+        if source_names.contains(name) {
+            result
+                .verification
+                .all_zero_crypt
+                .retain(|zeroed| zeroed != name);
+            compare_with_source(&src, name, &data, &mut result)?;
+        } else {
             result.missing.push(name.to_owned());
-        }
-        if crypt_zeroed(&data) {
-            result.all_zero_crypt.push(name.to_owned());
         }
     }
     Ok(result)
@@ -478,24 +476,6 @@ fn compare_with_source(
         None => result.compared += 1,
     }
     Ok(())
-}
-
-/// Whether any slice's encrypted region is all zeros (`cryptZeroed`).
-fn crypt_zeroed(data: &[u8]) -> bool {
-    let Ok(slices) = macho::slices(data) else {
-        return false;
-    };
-    slices.iter().any(|slice| {
-        let bytes = &data[slice.offset..slice.offset + slice.size];
-        let Ok(info) = macho::read_encryption_info(bytes) else {
-            return false;
-        };
-        info.cryptsize != 0
-            && slice.offset + info.cryptoff + info.cryptsize <= data.len()
-            && bytes
-                .get(info.cryptoff..info.cryptoff + info.cryptsize)
-                .is_some_and(|region| region.iter().all(|&byte| byte == 0))
-    })
 }
 
 /// Why `output` is not a decryption of `source`, or `None` when it is
