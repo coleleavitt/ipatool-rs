@@ -426,19 +426,25 @@ pub async fn run_helper(
         shell_quote(bundle_path)
     );
     let mut frames = Frames::default();
+    // Lines that are not events, for the error when the helper fails.
+    let mut messages = Vec::new();
     let output = remote
-        .run_stream(&command, &mut frames, &mut |line| {
-            if let Some(event) = parse_event(line) {
-                on_event(event);
-            }
+        .run_stream(&command, &mut frames, &mut |line| match parse_event(line) {
+            Some(event) => on_event(event),
+            None => messages.push(line.to_owned()),
         })
         .await
         .map_err(|error| failed(format!("helper run: {error}")))?;
+    if output.code != 0 {
+        let tail = messages.len().saturating_sub(10);
+        return Err(failed(format!(
+            "helper exit {}: {}",
+            output.code,
+            messages[tail..].join("; ")
+        )));
+    }
     frames
         .finish()
         .map_err(|error| failed(format!("helper run: {error}")))?;
-    if output.code != 0 {
-        return Err(failed(format!("helper exit {}", output.code)));
-    }
     Ok(frames.records)
 }

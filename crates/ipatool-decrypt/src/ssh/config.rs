@@ -49,6 +49,9 @@ pub struct Endpoint {
     pub identity_files: Vec<PathBuf>,
     /// Whether the key files were configured, so a missing one is an error.
     pub explicit_identity: bool,
+    /// The ssh-agent socket: `IdentityAgent` of `~/.ssh/config` (`none` for no agent),
+    /// else `SSH_AUTH_SOCK`.
+    pub agent: Option<PathBuf>,
 }
 
 impl DeviceConfig {
@@ -106,11 +109,21 @@ impl DeviceConfig {
         let configured: Vec<PathBuf> = match &self.identity_file {
             Some(path) => vec![expand_user(path, home)],
             None => params
-                .and_then(|params| params.identity_file)
+                .as_ref()
+                .and_then(|params| params.identity_file.clone())
                 .unwrap_or_default()
                 .iter()
                 .map(|path| expand_user(path, home))
                 .collect(),
+        };
+        let agent = match params
+            .as_ref()
+            .and_then(|params| params.unsupported_fields.get("identityagent"))
+            .and_then(|args| args.first())
+        {
+            Some(value) if value.eq_ignore_ascii_case("none") => None,
+            Some(value) if value != "SSH_AUTH_SOCK" => Some(expand_user(Path::new(value), home)),
+            _ => default_agent(),
         };
         let explicit_identity = !configured.is_empty();
         let identity_files = if explicit_identity {
@@ -129,8 +142,17 @@ impl DeviceConfig {
             user,
             identity_files,
             explicit_identity,
+            agent,
         })
     }
+}
+
+/// `SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe when it is unset.
+fn default_agent() -> Option<PathBuf> {
+    let socket = std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from);
+    #[cfg(windows)]
+    let socket = socket.or_else(|| Some(PathBuf::from(r"\\.\pipe\openssh-ssh-agent")));
+    socket
 }
 
 /// `~/...` against `home` (ipadecrypt `expandUser`).

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Fake sudo: `sudo -S -p '' <command...>` with the password on the first stdin line.
+# /fake/state/sudo_mode: "missing" (as if sudo were not installed) or "notsudoer".
+case "$(cat /fake/state/sudo_mode 2>/dev/null)" in
+    missing) echo "sh: sudo: command not found" >&2; exit 127 ;;
+    notsudoer) echo "$(id -un) is not in the sudoers file.  This incident will be reported." >&2; exit 1 ;;
+esac
+[ "$1" = -S ] && shift
+[ "$1" = -p ] && shift 2
+IFS= read -r password
+if [ "$password" != "$(cat /fake/state/mobile.password)" ]; then
+    echo "Sorry, try again." >&2
+    echo "sudo: 1 incorrect password attempt" >&2
+    exit 1
+fi
+exec "$@"

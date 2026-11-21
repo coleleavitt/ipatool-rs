@@ -1,0 +1,196 @@
+#!/usr/bin/python3
+"""The binfmt_misc interpreter for Mach-O files on the fake device (see start.sh).
+
+It is run as `fake-macho <program> <args...>` and answers like the program would:
+fairplay-decrypt's credential.ios, trigger.ios and arcade-capture.ios (their command
+lines and outputs as ipadecrypt's credmint calls and reads them), ipadecrypt's helper
+(`@evt` lines on stderr, `--execs-only` frames on stdout), and an installed app's main
+executable (a launch counts as a FairPlay trigger). Every call is appended to
+/fake/state/calls.log with the SHA-256 of the program file.
+"""
+
+import hashlib
+import json
+import os
+import struct
+import sys
+import time
+
+STATE = "/fake/state"
+
+
+def config():
+    with open(os.path.join(STATE, "config.json")) as handle:
+        return json.load(handle)
+
+
+def log(program, args):
+    with open(program, "rb") as handle:
+        digest = hashlib.sha256(handle.read()).hexdigest()
+    entry = {"program": program, "sha256": digest, "args": args, "uid": os.getuid()}
+    with open(os.path.join(STATE, "calls.log"), "a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+
+
+def wait_for_trigger(seconds):
+    flag = os.path.join(STATE, "triggered")
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if os.path.exists(flag):
+            os.remove(flag)
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def fairplayd_pid():
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                argv = handle.read().split(b"\0")
+        except OSError:
+            continue
+        if len(argv) > 1 and argv[1] == b"/fake/sbin/fairplayd.H2":
+            return int(pid)
+    return None
+
+
+def observe(pid, write_outputs):
+    if int(pid) != fairplayd_pid():
+        sys.stderr.write(f"pid {pid} is not fairplayd\n")
+        return 1
+    sys.stderr.write(f"observing FairPlay pid={pid}\n")
+    sys.stderr.flush()
+    if not wait_for_trigger(30):
+        sys.stderr.write("no FairPlay activity\n")
+        return 1
+    write_outputs()
+    return 0
+
+
+def credential(cfg, args):
+    if args[0] == "device-udid":
+        with open(args[1], "wb") as handle:
+            handle.write(bytes.fromhex(cfg["device_id"]))
+        return 0
+    if args[0] == "observe-uid-layer":
+        def write():
+            with open(args[2], "wb") as handle:
+                handle.write(b"uid-layer" * 8)
+        return observe(args[1], write)
+    if args[0] == "retrieve":
+        license_path, uid_layer, out = args[1:4]
+        with open(license_path, "rb") as handle:
+            license_bytes = handle.read()
+        if license_bytes.hex() != cfg["license"] or not os.path.exists(uid_layer):
+            sys.stderr.write("license or uid-layer mismatch\n")
+            return 1
+        with open(out, "wb") as handle:
+            handle.write(bytes.fromhex(cfg["credential"]))
+        return 0
+    return 2
+
+
+def arcade_capture(cfg, args):
+    pid, sido, prefix = args[0], args[1], args[2]
+    if sido != "/private/var/mobile/Library/FairPlay/iTunes_Control/iTunes/IC-Info.sido":
+        return 2
+
+    def write():
+        for index, block in enumerate(cfg["arcade_blocks"], 1):
+            with open(f"{prefix}.block{index}", "wb") as handle:
+                handle.write(bytes.fromhex(block))
+    return observe(pid, write)
+
+
+def trigger(cfg, args):
+    if not os.path.exists(args[0]):
+        return 1
+    if cfg.get("trigger_exit", 0) == 3:
+        return 3
+    open(os.path.join(STATE, "triggered"), "w").close()
+    return 0
+
+
+def decrypted(data):
+    """The binary with cryptid 0 and its encrypted region replaced by 0x42 bytes."""
+    if len(data) < 4 or struct.unpack_from("<I", data, 0)[0] != 0xFEEDFACF:
+        return None
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    at = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", data, at)
+        if cmd == 0x2C:
+            cryptoff, cryptsize, cryptid = struct.unpack_from("<III", data, at + 8)
+            if cryptid == 0:
+                return None
+            out = bytearray(data)
+            struct.pack_into("<I", out, at + 16, 0)
+            out[cryptoff:cryptoff + cryptsize] = b"\x42" * cryptsize
+            return bytes(out)
+        at += size
+    return None
+
+
+def event(event_name, **attrs):
+    fields = " ".join(f'{key}="{value}"' if " " in str(value) else f"{key}={value}" for key, value in attrs.items())
+    sys.stderr.write(f"@evt event={event_name} {fields}\n")
+    sys.stderr.flush()
+
+
+def helper(args):
+    if not args:
+        sys.stderr.write("usage: ipadecrypt-helper [-v] decrypt [--execs-only] [--skip-appex] <bundle-id> <bundle-path> [out]\n")
+        return 2
+    if args[0] == "-v":
+        args = args[1:]
+    if args[0] != "decrypt" or "--execs-only" not in args:
+        return 2
+    skip_appex = "--skip-appex" in args
+    bundle_id, bundle = [arg for arg in args[1:] if not arg.startswith("--")][:2]
+    app = os.path.basename(bundle)
+    event("bundle.begin", src=bundle, msg=f"decrypting {bundle_id}")
+    out = sys.stdout.buffer
+    for folder, _, files in sorted(os.walk(bundle)):
+        for name in sorted(files):
+            path = os.path.join(folder, name)
+            relative = os.path.relpath(path, bundle)
+            if skip_appex and ".appex/" in relative + "/":
+                continue
+            with open(path, "rb") as handle:
+                plain = decrypted(handle.read())
+            if plain is None:
+                continue
+            event("image.begin", name=name)
+            member = f"Payload/{app}/{relative}".encode()
+            out.write(struct.pack(">I", len(member)) + member + struct.pack(">Q", len(plain)) + plain)
+            kind = "main" if "/" not in relative else "framework"
+            event("image.done", kind=kind, name=name, msg=f"dumped {name}")
+    out.flush()
+    event("done", msg="finished")
+    return 0
+
+
+def main():
+    os.umask(0)
+    program, args = sys.argv[1], sys.argv[2:]
+    log(program, args)
+    cfg = config()
+    name = os.path.basename(program)
+    if name == "credential.ios":
+        return credential(cfg, args)
+    if name == "arcade-capture.ios":
+        return arcade_capture(cfg, args)
+    if name == "trigger.ios":
+        return trigger(cfg, args)
+    if name.startswith("ipadecrypt-helper-arm64"):
+        return helper(args)
+    # An installed app's executable, launched directly after trigger.ios exited 3.
+    open(os.path.join(STATE, "triggered"), "w").close()
+    time.sleep(60)
+    return 0
+
+
+sys.exit(main())

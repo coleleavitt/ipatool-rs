@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "uicache $*" >> /fake/state/uicache.log

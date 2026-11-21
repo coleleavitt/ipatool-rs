@@ -25,6 +25,7 @@ fn takes_host_entries_from_the_ssh_config() {
             user: "mobile".into(),
             identity_files: vec![PathBuf::from("/home/u/.ssh/phone_key")],
             explicit_identity: true,
+            agent: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
         }
     );
 }
@@ -72,6 +73,22 @@ fn defaults_without_an_entry() {
         .endpoint(Some(SSH_CONFIG), Some(home))
         .unwrap();
     assert_eq!(endpoint.user, "fallback");
+}
+
+#[test]
+fn takes_the_agent_from_the_ssh_config() {
+    let home = Path::new("/home/u");
+    let agent = |config: &str| {
+        device("phone")
+            .endpoint(Some(config), Some(home))
+            .unwrap()
+            .agent
+    };
+    assert_eq!(agent("Host phone\n    IdentityAgent none\n"), None);
+    assert_eq!(
+        agent("Host phone\n    IdentityAgent ~/.agent.sock\n"),
+        Some(PathBuf::from("/home/u/.agent.sock"))
+    );
 }
 
 #[test]

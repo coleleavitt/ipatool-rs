@@ -889,6 +889,9 @@ async fn authenticate(
             }
             continue;
         }
+        if handle.is_closed() {
+            break;
+        }
         let key = load_key(path, secrets)?;
         tried.push(format!("key {}", path.display()));
         let result = handle
@@ -899,10 +902,14 @@ async fn authenticate(
             return Ok(None);
         }
     }
-    if try_agent(handle, user, rsa_hash, &mut tried).await? {
+    if try_agent(handle, endpoint, rsa_hash, &mut tried).await? {
         return Ok(None);
     }
-    if let Some(password) = secrets.get(Secret::Password, &format!("{user}@{}", endpoint.host)) {
+    if handle.is_closed() {
+        tried.push("then the server closed the connection".to_owned());
+    } else if let Some(password) =
+        secrets.get(Secret::Password, &format!("{user}@{}", endpoint.host))
+    {
         tried.push("password".to_owned());
         let result = handle
             .authenticate_password(user, password.clone())
@@ -940,25 +947,23 @@ fn load_key(path: &Path, secrets: &dyn Secrets) -> Result<keys::PrivateKey> {
     }
 }
 
-/// Tries each key the running ssh-agent holds (`SSH_AUTH_SOCK`; on Windows the OpenSSH
-/// agent's pipe).
+/// Tries each key the endpoint's ssh-agent holds.
 async fn try_agent(
     handle: &mut Handle<AnyHostKey>,
-    user: &str,
+    endpoint: &Endpoint,
     rsa_hash: Option<HashAlg>,
     tried: &mut Vec<String>,
 ) -> Result<bool> {
-    #[cfg(unix)]
-    let agent = if std::env::var_os("SSH_AUTH_SOCK").is_some() {
-        AgentClient::connect_env()
-            .await
-            .ok()
-            .map(AgentClient::dynamic)
-    } else {
-        None
+    let Some(socket) = &endpoint.agent else {
+        return Ok(false);
     };
+    #[cfg(unix)]
+    let agent = AgentClient::connect_uds(socket)
+        .await
+        .ok()
+        .map(AgentClient::dynamic);
     #[cfg(windows)]
-    let agent = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent")
+    let agent = AgentClient::connect_named_pipe(socket)
         .await
         .ok()
         .map(AgentClient::dynamic);
@@ -976,12 +981,14 @@ async fn try_agent(
         } else {
             None
         };
-        if let Ok(result) = handle
-            .authenticate_publickey_with(user, key, hash, &mut agent)
+        match handle
+            .authenticate_publickey_with(&endpoint.user, key, hash, &mut agent)
             .await
-            && result.success()
         {
-            return Ok(true);
+            Ok(result) if result.success() => return Ok(true),
+            // The server hung up, typically after too many failed keys (MaxAuthTries).
+            _ if handle.is_closed() => return Ok(false),
+            _ => {}
         }
     }
     Ok(false)

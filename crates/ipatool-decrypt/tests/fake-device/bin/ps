@@ -1,0 +1,19 @@
+#!/usr/bin/python3
+"""Fake `ps -e -o pid,comm` that prints executable paths as iOS ps does: for a script
+the script, for a Mach-O run through fake-macho the Mach-O."""
+import os
+print("  PID COMM")
+for pid in sorted((p for p in os.listdir("/proc") if p.isdigit()), key=int):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            argv = [arg.decode(errors="replace") for arg in handle.read().split(b"\0") if arg]
+    except OSError:
+        continue
+    if not argv:
+        continue
+    comm = argv[0]
+    if len(argv) > 2 and argv[1] == "/fake/bin/fake-macho":
+        comm = argv[2]
+    elif len(argv) > 1 and os.path.basename(argv[0]) in ("sh", "python3") and not argv[1].startswith("-"):
+        comm = argv[1]
+    print(f"{int(pid):5d} {comm}")

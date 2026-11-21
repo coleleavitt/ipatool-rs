@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+"""Fake appinst: unpacks the IPA's Payload/<App>.app into a new bundle container."""
+import os, sys, uuid, zipfile
+with zipfile.ZipFile(sys.argv[1]) as ipa:
+    container = f"/var/containers/Bundle/Application/{str(uuid.uuid4()).upper()}"
+    os.makedirs(container)
+    for member in ipa.namelist():
+        if member.startswith("Payload/") and not member.endswith("/"):
+            target = os.path.join(container, member[len("Payload/"):])
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as out:
+                out.write(ipa.read(member))
+            os.chmod(target, 0o755)
+with open("/fake/state/appinst.log", "a") as log:
+    log.write(sys.argv[1] + "\n")
+print("installed")
