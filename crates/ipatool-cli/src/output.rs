@@ -56,6 +56,12 @@ impl Output {
         self.print(&self.render("info", Value::Null, Some(message)));
     }
 
+    /// Whether `--verbose` is on.
+    #[cfg(feature = "decrypt")]
+    pub fn is_verbose(&self) -> bool {
+        self.verbose
+    }
+
     /// `Logger.Verbose()...Msg(message)`: printed only with `--verbose`.
     pub fn verbose(&self, fields: Value, message: &str) {
         if self.verbose {

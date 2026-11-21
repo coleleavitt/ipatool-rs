@@ -7,12 +7,31 @@
 //! and the app's SINF and SUPF records, decrypts the encrypted arm64 Mach-O pages and clears
 //! `cryptid`.
 //!
-//! Only offline decryption is ported. Credential minting and on-device decryption are out
-//! of scope.
+//! The device side ports londek/ipadecrypt (MIT): [`credmint`] mints the credential on a
+//! jailbroken device with fairplay-decrypt's `credential-retrieval` programs (GPL-3), and
+//! [`ondevice`] decrypts the apps the offline path cannot on the device itself. Both go
+//! through [`ssh`].
 
 mod core;
+pub mod credmint;
 mod error;
 mod ipa;
+pub mod ondevice;
+mod programs;
+pub mod ssh;
+#[cfg(test)]
+mod testutil;
+
+/// Lowercase hex.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+}
 
 pub use crate::core::{
     MachoInfo, arm64_encryption_infos, arm64_supf_record_offset, decrypt_binary, derive_work16,

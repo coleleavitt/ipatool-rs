@@ -1,9 +1,13 @@
 //! `ipatool` command line interface (Rust port of the Go `cmd` package).
 
+#[cfg(feature = "decrypt")]
+mod bootstrap;
 mod cobra;
 mod commerce;
 #[cfg(feature = "decrypt")]
 mod decrypt;
+#[cfg(feature = "decrypt")]
+mod device;
 mod login;
 mod mcp;
 mod output;
@@ -91,6 +95,13 @@ enum Command {
     /// credential.
     #[cfg(feature = "decrypt")]
     Decrypt(decrypt::DecryptArgs),
+    /// Mint the account's decryption credential on a jailbroken device over SSH (one
+    /// time) and check the device for on-device decryption.
+    #[cfg(feature = "decrypt")]
+    #[command(
+        long_about = "Mint the account's 16-byte FairPlay credential on a jailbroken device over SSH and save it\nas credential.bin (and credential.arcade.bin when an Apple Arcade app is installed) in the\nstate directory, where `ipatool decrypt` reads it. The device must have OpenSSH, be signed in\nto the account, and have an App Store app of the account installed. The device options are\nsaved as device.json for later runs and for decrypt's on-device fallback, which also needs\nAppSync Unified and appinst. Secrets are never saved: the SSH password (also used for sudo)\ncomes from IPATOOL_DEVICE_PASSWORD, a key passphrase from IPATOOL_DEVICE_KEY_PASSPHRASE,\na separate sudo password from IPATOOL_DEVICE_SUDO_PASSWORD, or a prompt; ssh-agent keys,\n~/.ssh/config Host entries and ~/.ssh/id_* keys are used too."
+    )]
+    DecryptBootstrap(bootstrap::BootstrapArgs),
 }
 
 #[derive(Subcommand)]
@@ -321,6 +332,16 @@ async fn run(cli: &Cli, out: &Output) -> Result<(), BoxError> {
             let (client, keychain) = (store_client()?, open_keychain(cli).await?);
             let session = client.store_session(&keychain, &EmulatorStoreAmd);
             decrypt::run(args, &session, !cli.non_interactive, out).await?;
+        }
+        #[cfg(feature = "decrypt")]
+        Command::DecryptBootstrap(args) => {
+            // The account picks which installed app triggers FairPlay; without one any
+            // installed App Store app is used.
+            let dsid = match account_info(&open_keychain(cli).await?).await {
+                Ok(account) => account.directory_services_id.parse().ok(),
+                Err(_) => None,
+            };
+            bootstrap::run(args, dsid, &state_dir()?, !cli.non_interactive, out).await?;
         }
     }
     Ok(())
