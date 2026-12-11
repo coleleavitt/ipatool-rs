@@ -10,7 +10,9 @@ version.workspace = true
 
 [dependencies]
 aes = "0.9"
-cbc = "0.2"
+# `alloc` for `encrypt_padded_vec` in the test helpers; Linux gets it through another
+# dependency, macOS and Windows do not.
+cbc = { version = "0.2", features = ["alloc"] }
 cipher = "0.5"
 getrandom = "0.3"
 ipatool-appstore.workspace = true
