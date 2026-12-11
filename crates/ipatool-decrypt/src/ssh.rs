@@ -275,11 +275,13 @@ impl Remote {
 
     /// Ends the session.
     pub async fn close(self) {
-        let _ = self.sftp.close().await;
-        let _ = self
-            .handle
+        // Best effort: the session is over either way, and a peer that already hung up
+        // makes both fail.
+        self.sftp.close().await.ok();
+        self.handle
             .disconnect(Disconnect::ByApplication, "", "en")
-            .await;
+            .await
+            .ok();
     }
 
     /// Runs `command` as the login, without elevation (ipadecrypt `Client.Run`).
@@ -431,8 +433,10 @@ impl Remote {
                     if let Ok(message) = tokio::time::timeout_at(deadline, channel.wait()).await {
                         message
                     } else {
-                        let _ = channel.signal(Sig::KILL).await;
-                        let _ = channel.close().await;
+                        // Best effort: the timeout is the error to report, and the channel
+                        // may already be gone.
+                        channel.signal(Sig::KILL).await.ok();
+                        channel.close().await.ok();
                         return Err(Error::Timeout(line.to_owned()));
                     }
                 }
@@ -577,7 +581,8 @@ impl Remote {
         }
         .await;
         if result.is_err() {
-            let _ = self.sftp.remove_file(path).await;
+            // Best effort: the upload error is the one to report.
+            self.sftp.remove_file(path).await.ok();
         }
         result
     }
@@ -763,7 +768,8 @@ async fn watch_command(
             && line.contains(ready_marker.as_str())
             && let Some(sender) = ready.take()
         {
-            let _ = sender.send(());
+            // The receiver is gone when nobody waits for readiness any more.
+            sender.send(()).ok();
         }
     };
     while let Some(message) = read.wait().await {
@@ -771,11 +777,13 @@ async fn watch_command(
             ChannelMsg::ExtendedData { data, ext: 1 } => lines.push(&data, &mut on_line),
             ChannelMsg::ExitStatus { exit_status } => code = i64::from(exit_status),
             ChannelMsg::Close => break,
+            // Stdout, EOF and the other channel messages carry nothing this watcher needs.
             _ => {}
         }
     }
     lines.finish(&mut on_line);
-    let _ = done.send(Some(Exit { code }));
+    // Every receiver is gone when the command was dropped; nobody needs the exit then.
+    done.send(Some(Exit { code })).ok();
 }
 
 /// A device program running in the background whose stderr is watched for a readiness
@@ -860,8 +868,9 @@ impl RemoteCommand {
 
     /// Sends SIGTERM and closes the channel (ipadecrypt `stop`).
     pub async fn stop(&self) {
-        let _ = self.write.signal(Sig::TERM).await;
-        let _ = self.write.close().await;
+        // Best effort: a program that already exited has closed the channel.
+        self.write.signal(Sig::TERM).await.ok();
+        self.write.close().await.ok();
     }
 }
 

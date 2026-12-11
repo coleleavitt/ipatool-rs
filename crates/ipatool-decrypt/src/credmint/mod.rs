@@ -451,7 +451,9 @@ async fn observe_uid_layer(
     }
     if observer.running() {
         device.stop_remote(program).await;
-        let _ = observer.wait(Duration::from_secs(10)).await;
+        // Only to let it exit: a terminated observer exits non-zero, and `result` already
+        // holds the outcome.
+        observer.wait(Duration::from_secs(10)).await.ok();
     }
     result
 }
@@ -565,7 +567,8 @@ impl<'a> Device<'a> {
             return;
         };
         for (pid, _) in processes.iter().filter(|(_, comm)| comm == executable) {
-            let _ = self.run(&format!("kill -TERM {pid}")).await;
+            // Best effort: the process may have exited since the listing.
+            self.run(&format!("kill -TERM {pid}")).await.ok();
         }
     }
 
@@ -608,13 +611,15 @@ impl<'a> Device<'a> {
 
     /// Removes the work directories (ipadecrypt `cleanup`).
     async fn cleanup(&self) {
-        let _ = self
-            .run(&format!(
-                "rm -r -- {} {}",
-                shell_quote(&self.dir),
-                shell_quote(&self.trigger_dir)
-            ))
-            .await;
+        // Best effort: it runs after the outcome is known, and leftovers under the work
+        // directory do not affect a later run.
+        self.run(&format!(
+            "rm -r -- {} {}",
+            shell_quote(&self.dir),
+            shell_quote(&self.trigger_dir)
+        ))
+        .await
+        .ok();
     }
 }
 

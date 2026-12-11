@@ -142,6 +142,7 @@ impl Progress {
             | "dyld.pac_stripped"
             | "staging.begin"
             | "done" => update.note.clear(),
+            // Any other event shows its `msg` (or, without one, its attributes below).
             _ => {}
         }
         // An event without `msg` is shown with its attributes so nothing is lost.

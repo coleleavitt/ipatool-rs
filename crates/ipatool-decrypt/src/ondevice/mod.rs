@@ -140,7 +140,9 @@ pub async fn decrypt(
         remote, installed, upload, &staging, &appinst, bundle_id, log,
     )
     .await;
-    let _ = remote.remove(&staging).await;
+    // Best effort: a staging copy left behind only takes space, and the install result
+    // is what the caller needs.
+    remote.remove(&staging).await.ok();
     let (bundle_path, installed_by_us) = result?;
 
     let decrypted = decrypt_installed(
