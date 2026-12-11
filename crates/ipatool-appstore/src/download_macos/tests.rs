@@ -234,7 +234,8 @@ async fn cancels_the_package_request_and_cleans_staging() {
     let stalled = async |_: &str, path: &Path| -> Result<()> {
         std::fs::write(path, b"partial").map_err(|err| io_error(&err))?;
         if let Some(started) = started.lock().expect("signal").take() {
-            let _ = started.send(());
+            // The test may already have stopped waiting; the stall is what matters.
+            started.send(()).ok();
         }
         std::future::pending().await
     };

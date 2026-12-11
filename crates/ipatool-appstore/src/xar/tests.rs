@@ -44,6 +44,7 @@ pub(crate) fn test_xar(payload: &[u8], corrupt_file_checksum: bool) -> Vec<u8> {
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, b| {
+        // Writing to a String cannot fail.
         let _ = write!(text, "{b:02x}");
         text
     })

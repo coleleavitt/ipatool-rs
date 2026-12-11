@@ -96,7 +96,7 @@ async fn sends_the_pod_request_and_maps_store_failures() {
         },
         ..DownloadInput::default()
     };
-    let _ = world.session().download(pod).await;
+    assert!(world.session().download(pod).await.is_err());
     assert_eq!(
         world.fake.sent()[0].request.url,
         "https://p42-buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct?guid=001122334455"

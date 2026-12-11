@@ -1,7 +1,5 @@
 //! `appstore_terms_test.go`.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use plist::Value as PValue;
 
 use super::*;
@@ -410,5 +408,4 @@ async fn bags_keep_terms_endpoints_beside_authentication() {
             "https://init.itunes.apple.com/bag.xml?ix=6&guid=001122334455"
         );
     }
-    let _ = AtomicUsize::new(0).load(Ordering::Relaxed);
 }

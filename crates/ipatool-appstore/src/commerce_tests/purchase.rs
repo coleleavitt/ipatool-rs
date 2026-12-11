@@ -74,7 +74,13 @@ async fn sends_to_the_pod_host_with_go_parameters() {
         id: 42,
         ..App::default()
     };
-    let _ = world.session().purchase(&mut account, &app, None).await;
+    assert!(
+        world
+            .session()
+            .purchase(&mut account, &app, None)
+            .await
+            .is_err()
+    );
     let sent = &world.fake.sent()[0];
     assert_eq!(sent.operation, "purchase");
     assert_eq!(
