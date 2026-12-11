@@ -8,6 +8,7 @@ use ipatool_keychain::Config;
 use reqwest::header::HeaderValue;
 
 use super::*;
+use crate::store::STORE_USER_AGENT;
 use crate::{TransportError, UnexpectedResponseError};
 
 const TEST_PASSWORD: &str = "test-password";

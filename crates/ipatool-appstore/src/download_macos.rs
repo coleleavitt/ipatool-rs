@@ -157,7 +157,9 @@ struct Staging {
 impl Drop for Staging {
     fn drop(&mut self) {
         if self.armed {
-            let _ = cleanup_paths(self.fs.as_ref(), &self.paths);
+            // Drop has no caller to report to, and the download already failed or was
+            // cancelled; a leftover staging file is replaced by the next attempt.
+            cleanup_paths(self.fs.as_ref(), &self.paths).ok();
         }
     }
 }
@@ -203,11 +205,11 @@ impl MacPackageDownload {
             match result {
                 Ok(()) => {
                     staging.armed = false;
-                    let _ = cleanup_paths(this.fs.as_ref(), &staging.paths);
-                    // The validated package is already published. Legacy sidecars are
-                    // obsolete metadata, so their cleanup must not turn a successful
+                    // The validated package is already published, so neither leftover
+                    // staging files nor obsolete legacy sidecars may turn a successful
                     // package replacement into an error.
-                    let _ = this.remove_legacy_sidecars(&destination);
+                    cleanup_paths(this.fs.as_ref(), &staging.paths).ok();
+                    this.remove_legacy_sidecars(&destination).ok();
                     Ok(DownloadOutput {
                         destination_path: destination,
                         sinfs: Vec::new(),
@@ -277,7 +279,8 @@ impl MacPackageDownload {
             );
         }
         if let Some(backup) = backup {
-            let _ = self.fs.remove(&backup);
+            // The new package is in place; a stale backup only costs disk space.
+            self.fs.remove(&backup).ok();
         }
         Ok(())
     }

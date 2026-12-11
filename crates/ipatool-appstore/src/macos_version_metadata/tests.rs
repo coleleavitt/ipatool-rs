@@ -24,6 +24,7 @@ pub(crate) fn metadata_xar(info: &str, modified: &str) -> Vec<u8> {
         .enumerate()
     {
         let sum = hex(&Sha1::digest(data));
+        // Writing to a String cannot fail.
         let _ = write!(
             entries,
             "<file id=\"{id}\"><type>file</type><name>{name}</name><mtime>{modified}</mtime><data><length>{len}</length><offset>{offset}</offset><size>{len}</size><encoding style=\"application/octet-stream\"/><archived-checksum style=\"sha1\">{sum}</archived-checksum><extracted-checksum style=\"sha1\">{sum}</extracted-checksum></data></file>",

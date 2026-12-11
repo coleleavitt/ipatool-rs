@@ -189,7 +189,8 @@ impl StoreSession<'_> {
         };
         let mut state = self.state.lock().await;
         if let Ok(encoded) = serde_json::to_vec(&entry) {
-            let _ = self.keychain.set(keys::KBSYNC, &encoded).await;
+            // Best effort: the in-memory entry still serves this run.
+            self.keychain.set(keys::KBSYNC, &encoded).await.ok();
         }
         state.kbsync = entry;
     }
@@ -236,7 +237,9 @@ impl StoreSession<'_> {
             return;
         };
         if serde_json::from_slice::<KbsyncEntry>(&encoded).is_ok_and(|entry| entry == rejected) {
-            let _ = self.keychain.remove(keys::KBSYNC).await;
+            // Best effort: an entry left behind is rejected again and replaced by a fresh
+            // kbsync.
+            self.keychain.remove(keys::KBSYNC).await.ok();
         }
     }
 

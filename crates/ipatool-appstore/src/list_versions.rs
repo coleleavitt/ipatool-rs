@@ -22,10 +22,21 @@ pub(crate) fn version_platform(platform: Option<Platform>) -> Result<Platform> {
 
 /// The failure checks `ListVersions` and `GetVersionMetadata` share: the first item.
 pub(crate) fn version_item(response: &DownloadProduct) -> Result<&DownloadItem> {
+    first_item(
+        response,
+        &[failure::PASSWORD_TOKEN_EXPIRED, failure::SIGN_IN_REQUIRED],
+    )
+}
+
+/// The failure checks of a download response, shared by `Download`, `ListVersions` and
+/// `GetVersionMetadata`: the first item. `token_expired` lists the failure types each Go
+/// caller maps to `ErrPasswordTokenExpired`.
+pub(crate) fn first_item<'a>(
+    response: &'a DownloadProduct,
+    token_expired: &[&str],
+) -> Result<&'a DownloadItem> {
     let data = &response.data;
-    if data.failure_type == failure::PASSWORD_TOKEN_EXPIRED
-        || data.failure_type == failure::SIGN_IN_REQUIRED
-    {
+    if token_expired.contains(&data.failure_type.as_str()) {
         return Err(Error::PasswordTokenExpired);
     }
     if data.failure_type == failure::LICENSE_NOT_FOUND {

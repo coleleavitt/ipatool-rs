@@ -325,7 +325,7 @@ impl<R: ReadAt> Reader<R> {
     fn hash_section<D: Digest>(&self, file: &File) -> Vec<u8> {
         let mut hasher = D::new();
         // Go ignores the copy error and compares what it read.
-        let _ = self.copy_section(file, |chunk| hasher.update(chunk));
+        self.copy_section(file, |chunk| hasher.update(chunk)).ok();
         hasher.finalize().to_vec()
     }
 
@@ -621,6 +621,7 @@ impl Toc {
                         }
                     }
                 }
+                // xml.Unmarshal skips elements the Go struct does not name.
                 _ => {}
             }
         }
@@ -643,6 +644,7 @@ impl Toc {
                     file.merge(child)?;
                     self.files.push(file);
                 }
+                // xml.Unmarshal skips elements the Go struct does not name.
                 _ => {}
             }
         }
@@ -659,6 +661,7 @@ impl TocHeapRange {
             match child.tag_name().name() {
                 "offset" => self.offset = go_int(child)?,
                 "size" => self.size = go_int(child)?,
+                // xml.Unmarshal skips elements the Go struct does not name.
                 _ => {}
             }
         }
@@ -701,6 +704,7 @@ impl TocFile {
                     file.merge(child)?;
                     self.files.push(file);
                 }
+                // xml.Unmarshal skips elements the Go struct does not name.
                 _ => {}
             }
         }
@@ -724,6 +728,7 @@ impl TocData {
                 }
                 "archived-checksum" => self.archived_checksum.merge(child),
                 "extracted-checksum" => self.extracted_checksum.merge(child),
+                // xml.Unmarshal skips elements the Go struct does not name.
                 _ => {}
             }
         }

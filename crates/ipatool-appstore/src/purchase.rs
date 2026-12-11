@@ -12,7 +12,7 @@ use crate::commerce::{CommerceRequest, Payload, StoreResult};
 use crate::download_product::{failure, pod_prefix};
 use crate::download_types::{integer, string};
 use crate::session::{PURCHASE_PATH, StoreSession};
-use crate::store::STORE_USER_AGENT;
+use crate::store::{STORE_USER_AGENT, account_plist_headers};
 use crate::storefront::storefront_identifier;
 use crate::{Account, App, Error, Platform, Result, Value};
 
@@ -129,24 +129,13 @@ pub(crate) fn purchase_request(
         ("productType".to_owned(), text("C")),
         ("salableAdamId".to_owned(), Value::Integer(app.id)),
     ]);
-    let dsid = &account.directory_services_id;
     CommerceRequest {
         method: "POST".to_owned(),
         url: format!(
             "https://{}buy.itunes.apple.com{PURCHASE_PATH}",
             pod_prefix(account)
         ),
-        headers: BTreeMap::from([
-            (
-                "Content-Type".to_owned(),
-                "application/x-apple-plist".to_owned(),
-            ),
-            ("User-Agent".to_owned(), STORE_USER_AGENT.to_owned()),
-            ("iCloud-DSID".to_owned(), dsid.clone()),
-            ("X-Dsid".to_owned(), dsid.clone()),
-            ("X-Apple-Store-Front".to_owned(), store_front.to_owned()),
-            ("X-Token".to_owned(), account.password_token.clone()),
-        ]),
+        headers: account_plist_headers(account, store_front),
         payload: Some(Payload::Xml(payload)),
         ..CommerceRequest::default()
     }

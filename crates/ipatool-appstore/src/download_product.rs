@@ -14,7 +14,7 @@ use crate::session::{
     DOWNLOAD_DISPATCH_DOMAIN, ENT_DOWNLOAD_PATH, REDOWNLOAD_PATH, StoreSession,
     UPDATE_PRODUCT_PATH, VOLUME_STORE_DOWNLOAD_PATH,
 };
-use crate::store::STORE_USER_AGENT;
+use crate::store::account_plist_headers;
 use crate::version_lookup::IOS_CATALOG_APP_NOT_FOUND;
 use crate::{Account, App, Error, Platform, Result, UrlBag, Value};
 
@@ -107,24 +107,10 @@ pub(crate) fn download_product_request(
             Value::String(external_version_id.to_owned()),
         );
     }
-    let dsid = &account.directory_services_id;
     CommerceRequest {
         method: "POST".to_owned(),
         url: format!("{}?guid={guid}", endpoint.base_url),
-        headers: BTreeMap::from([
-            (
-                "Content-Type".to_owned(),
-                "application/x-apple-plist".to_owned(),
-            ),
-            ("User-Agent".to_owned(), STORE_USER_AGENT.to_owned()),
-            ("iCloud-DSID".to_owned(), dsid.clone()),
-            (
-                "X-Apple-Store-Front".to_owned(),
-                account.store_front.clone(),
-            ),
-            ("X-Dsid".to_owned(), dsid.clone()),
-            ("X-Token".to_owned(), account.password_token.clone()),
-        ]),
+        headers: account_plist_headers(account, &account.store_front),
         payload: Some(Payload::Xml(payload)),
         no_redirects: true,
         ..CommerceRequest::default()

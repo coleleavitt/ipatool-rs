@@ -389,6 +389,7 @@ pub(crate) fn find_vision_external_version_id(
                 }
             }
         }
+        // Scalars hold no purchase configuration.
         _ => {}
     }
     matched.then(String::new)

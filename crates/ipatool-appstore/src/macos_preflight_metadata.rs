@@ -55,6 +55,7 @@ impl DistributionInfo {
                         .map(|bundle| attribute(bundle, "id"))
                         .collect(),
                 }),
+                // xml.Unmarshal skips elements the Go struct does not name.
                 _ => {}
             }
         }
