@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use plist::{Dictionary, Value};
 
 use crate::download_package::download_package_platform;
-use crate::download_product::{failure, store_error};
+use crate::download_product::failure;
 use crate::download_types::{
     DownloadInput, DownloadItem, DownloadOutput, Phase, report_phase, sprint,
 };
+use crate::list_versions::first_item;
 use crate::session::StoreSession;
 use crate::version_lookup::{PLATFORM_APP_NOT_FOUND, PLATFORM_OFFERS_NOT_FOUND};
 use crate::zipfile::{self, Archive, Writer};
@@ -289,34 +290,15 @@ impl StoreSession<'_> {
                 input.platform,
             )
             .await?;
-        let data = &response.data;
-        if data.failure_type == failure::PASSWORD_TOKEN_EXPIRED
-            || data.failure_type == failure::SIGN_IN_REQUIRED
-            || data.failure_type == failure::DEVICE_VERIFICATION_FAILED
-            || data.failure_type == failure::LICENSE_ALREADY_EXISTS
-        {
-            return Err(Error::PasswordTokenExpired);
-        }
-        if data.failure_type == failure::LICENSE_NOT_FOUND {
-            return Err(Error::LicenseRequired);
-        }
-        if !data.customer_message.is_empty()
-            && (!data.failure_type.is_empty() || data.items.is_empty())
-        {
-            return Err(store_error(
-                format!("received error: {}", data.customer_message),
-                &response,
-            ));
-        }
-        if !data.failure_type.is_empty() {
-            return Err(store_error(
-                format!("received error: {}", data.failure_type),
-                &response,
-            ));
-        }
-        let Some(item) = data.items.first() else {
-            return Err(store_error("invalid response", &response));
-        };
+        let item = first_item(
+            &response,
+            &[
+                failure::PASSWORD_TOKEN_EXPIRED,
+                failure::SIGN_IN_REQUIRED,
+                failure::DEVICE_VERIFICATION_FAILED,
+                failure::LICENSE_ALREADY_EXISTS,
+            ],
+        )?;
         let version = item
             .metadata
             .get("bundleShortVersionString")

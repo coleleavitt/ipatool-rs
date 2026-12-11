@@ -11,11 +11,38 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::de::DeserializeOwned;
 
 use crate::commerce::CommerceRequest;
-use crate::{Client, Error, Result, UnexpectedResponseError, plist_body};
+use crate::{Account, Client, Error, Result, UnexpectedResponseError, plist_body};
 
 /// `storeAuthenticationUserAgent` in `pkg/appstore/constants.go`.
 pub(crate) const STORE_USER_AGENT: &str =
     "Configurator/2.21 (Macintosh; OS X 27.0.1; 26A434) AppleWebKit/0625.2.5.11.6";
+/// The content type and user agent of every Store plist request.
+pub(crate) fn plist_headers() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (
+            "Content-Type".to_owned(),
+            "application/x-apple-plist".to_owned(),
+        ),
+        ("User-Agent".to_owned(), STORE_USER_AGENT.to_owned()),
+    ])
+}
+
+/// [`plist_headers`] plus the account identity the purchase and download requests send.
+pub(crate) fn account_plist_headers(
+    account: &Account,
+    store_front: &str,
+) -> BTreeMap<String, String> {
+    let dsid = &account.directory_services_id;
+    let mut headers = plist_headers();
+    headers.extend([
+        ("iCloud-DSID".to_owned(), dsid.clone()),
+        ("X-Apple-Store-Front".to_owned(), store_front.to_owned()),
+        ("X-Dsid".to_owned(), dsid.clone()),
+        ("X-Token".to_owned(), account.password_token.clone()),
+    ]);
+    headers
+}
+
 /// `http.DefaultAuthenticationTimeout`, used by the bag clients.
 pub(crate) const STORE_TIMEOUT: Duration = Duration::from_secs(30);
 

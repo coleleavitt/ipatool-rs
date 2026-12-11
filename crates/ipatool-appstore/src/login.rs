@@ -1,7 +1,6 @@
 //! Legacy App Store login (`pkg/appstore/appstore_login.go`), with the fork's handling of
 //! invalid 2FA codes (`fix/invalid-auth-code`).
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -19,7 +18,7 @@ use crate::auth_http::{
 };
 use crate::bag::validate_auth_endpoint;
 use crate::login_storefront::phone_number_storefront_country_code;
-use crate::store::STORE_USER_AGENT;
+use crate::store::plist_headers;
 use crate::{Account, Client, Error, MachineAction, Result, SapConfig, keys, machine};
 
 const MAX_AUTHENTICATION_REQUEST_ATTEMPTS: u32 = 3;
@@ -456,13 +455,7 @@ impl<B: LoginBackend> Login<'_, B> {
         endpoint: &str,
         attempt: u32,
     ) -> AuthRequest {
-        let mut headers = BTreeMap::from([
-            (
-                "Content-Type".to_owned(),
-                "application/x-apple-plist".to_owned(),
-            ),
-            ("User-Agent".to_owned(), STORE_USER_AGENT.to_owned()),
-        ]);
+        let mut headers = plist_headers();
         if let Some(authentication) = self.authentication_headers {
             for name in authentication.keys() {
                 if name == "x-apple-i-md" || name == "x-apple-i-md-m" {
