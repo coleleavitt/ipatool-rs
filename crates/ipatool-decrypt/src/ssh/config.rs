@@ -148,7 +148,7 @@ impl DeviceConfig {
 }
 
 /// `SSH_AUTH_SOCK`; on Windows the OpenSSH agent's pipe when it is unset.
-fn default_agent() -> Option<PathBuf> {
+pub(super) fn default_agent() -> Option<PathBuf> {
     let socket = std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from);
     #[cfg(windows)]
     let socket = socket.or_else(|| Some(PathBuf::from(r"\\.\pipe\openssh-ssh-agent")));

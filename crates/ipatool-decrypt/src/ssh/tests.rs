@@ -23,9 +23,10 @@ fn takes_host_entries_from_the_ssh_config() {
             host: "192.168.1.20".into(),
             port: 2200,
             user: "mobile".into(),
-            identity_files: vec![PathBuf::from("/home/u/.ssh/phone_key")],
+            // `~` expands with the platform's separator (`\` after the home on Windows).
+            identity_files: vec![home.join(".ssh/phone_key")],
             explicit_identity: true,
-            agent: std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from),
+            agent: super::config::default_agent(),
         }
     );
 }
