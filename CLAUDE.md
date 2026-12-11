@@ -1,12 +1,10 @@
-# ipatool (Rust port)
+# ipatool (Rust)
 
-Read `AGENTS.md` (rules, validation) and `PLAN.md` (phases, ledger, open questions) first.
+Read `AGENTS.md` (rules, validation) and `PLAN.md` (history, open questions) first.
 They are the project policy; this file only adds Claude Code specifics.
 
-- Go reference: `~/GolandProjects/ipatool`, read through `git show upstream/main:<path>`.
-  The Go build there needs `GOTOOLCHAIN=auto` and `go generate ./...` before tests.
-- Use `.claude/agents/porter.md` for porting one Go package and `.claude/agents/verifier.md`
-  for an independent check before a phase checkbox is ticked.
-- `/port <go-package>` and `/parity` are in `.claude/commands/`.
+- This is its own tool now, not a port that has to match Go ipatool (decided 2026-12-11). The
+  Go source at `~/GolandProjects/ipatool` (`git show upstream/main:<path>`) is still a useful
+  reference for Apple's protocols and for the oracle scripts in `scripts/`.
 - Commit per finished unit with a conventional message (`feat:`, `fix:`, `test:`, `docs:`).
   Ask before pushing.

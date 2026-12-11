@@ -1,5 +1,25 @@
 # ipatool → Rust port plan
 
+> **2026-12-11: no longer a port.** Go ipatool is not used any more; this is its own tool. The
+> phases and ledger below are the history of the port. What changed:
+>
+> - The command line is plain clap. Gone: cobra/pflag emulation (`--flag=true` booleans, Go
+>   integer syntax, cobra's usage errors and "Did you mean" lists, ignored extra arguments),
+>   `[default: ""]` string flags, and `scripts/parity.sh`/`parity.py`/`mcp_parity.py` with
+>   the porter/verifier agents and `/port`/`/parity` commands.
+> - Apps are named by a positional argument (bundle ID, numeric ID or App Store URL) in every
+>   command; `-b`/`-i` still work. `--progress` is global, so it may come before the
+>   subcommand. Prompts happen only when stdin is a terminal.
+> - `download` always obtains a missing free license (the store refuses paid apps); `--purchase`
+>   and `--no-parallel` are gone.
+> - `decrypt` is a default feature (the default binary is GPL-3; `--no-default-features` is
+>   the MIT build). It takes several apps at once, decrypts offline only, and uses the device
+>   only with `--on-device`. Gone: `--skip-appex`, `--keep-watch`, `--arcade-credential`,
+>   `--purchase`, `-b`/`-i`, `--no-on-device`, `--force-uninstall`, `--no-uninstall`,
+>   `--patch-device-type` (now automatic), `--no-verify`, `--extra-verify`. `--device-usb`
+>   is a plain switch.
+> - On-disk state and wire formats are unchanged.
+
 Port of [majd/ipatool](https://github.com/majd/ipatool) (Go, MIT) to Rust.
 Reference commit: upstream `main` at `3b02b4c55` (`3b02b4c55576562f2a55284cda9db9a4411d3067`),
 checked out at `~/GolandProjects/ipatool` (remote `upstream`).

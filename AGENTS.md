@@ -1,32 +1,25 @@
-# ipatool (Rust port): agent guide
+# ipatool (Rust): agent guide
 
-Read `PLAN.md` first: it has the crate layout, the Go-package ledger and the current phase.
+Read `PLAN.md` first: it has the crate layout and the history of the port.
 `CLAUDE.md` holds the same rules for Claude Code.
 
 ## What this is
 
-A Rust port of the Go `ipatool` (`~/GolandProjects/ipatool`, remote `upstream` =
-`majd/ipatool`, reference commit in `PLAN.md`). The Go code is the specification.
-When Go and Rust disagree, the Go binary's observable behavior wins unless `PLAN.md`
-lists the change as a deliberate fork improvement.
+A Rust App Store tool that started as a port of the Go `ipatool` (`~/GolandProjects/ipatool`,
+remote `upstream` = `majd/ipatool`). Since 2026-12-11 it is its own tool: the command line and
+text output no longer follow Go's, and there is no parity check against the Go binary.
 
-## Porting rules
-
-- Port one Go package (or file group) at a time. Read the Go source and its tests at the
-  reference commit (`git -C ~/GolandProjects/ipatool show upstream/main:<path>`), not the
-  working tree, which may be on a feature branch.
-- Port the Go tests' cases with the code. A Go test with no Rust equivalent is a gap; list it.
-- Keep wire formats exact: URLs, query order, headers, plist/JSON keys, user agents,
-  failure codes, file names, cache directory names, keyring keys.
-- Keep on-disk state compatible with Go (account JSON, cookie jar, caches) unless `PLAN.md` says otherwise.
-- Do not guess Apple behavior. If the Go code does not show it and no capture proves
-  it, leave it out and note it in `PLAN.md`.
-- Update `PLAN.md` checkboxes and the ledger in the same commit as the code.
+- Keep wire formats exact: URLs, query order, headers, plist/JSON keys, user agents, failure
+  codes. The Go source is still the reference for what Apple expects.
+- Keep the on-disk state (account JSON, keyring entries, cookie jar, caches) readable, so an
+  existing login keeps working.
+- Do not guess Apple behavior. If neither the Go code nor a capture shows it, leave it out and
+  note it in `PLAN.md`.
 
 ## Code rules
 
-- Edition 2024, built with the machine default `rustc-master` toolchain (the global cargo
-  config passes nightly `-Z` flags, so do not pin a stable toolchain).
+- Edition 2024, built with the machine's default nightly toolchain (the global cargo config
+  passes nightly `-Z` flags, so do not pin a stable toolchain).
 - Clippy `all` + `pedantic` are deny-level. No `unwrap`/`expect`/panics in library code
   except on values that are infallible by construction (constant URLs), with a message.
 - `unsafe` is denied workspace-wide. The SAP crate may allow it in one module for the
@@ -43,7 +36,7 @@ lists the change as a deliberate fork improvement.
 cargo fmt --all --check
 env -u CLIPPY_CONF_DIR cargo clippy --workspace --all-targets -- -D warnings   # repo clippy.toml, as in CI
 cargo test --workspace
-scripts/parity.sh            # compares output with the Go binary (offline; IPATOOL_PARITY_LIVE=1 adds Apple calls)
+cargo test -p ipatool-cli --no-default-features   # the MIT build without decrypt
 ```
 
 Default tests are offline and use fixtures. Live tests are `#[ignore]` and run only when
