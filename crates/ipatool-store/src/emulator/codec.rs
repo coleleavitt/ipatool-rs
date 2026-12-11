@@ -4,6 +4,7 @@
 //! the output is byte-for-byte Go's.
 
 use std::collections::{BTreeMap, HashMap};
+// `write!` into a String never fails, so its `fmt::Result` is discarded below.
 use std::fmt::Write as _;
 
 use base64::Engine as _;
@@ -287,6 +288,7 @@ impl<'a> Flattened<'a> {
                 }
             }
             Cf::Array(items) => items.iter().for_each(|item| self.flatten(item)),
+            // Scalars hold no nested objects.
             _ => {}
         }
     }

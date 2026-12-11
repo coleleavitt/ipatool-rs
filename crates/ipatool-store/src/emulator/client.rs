@@ -3,7 +3,6 @@
 //! assembly; encoding, protocol handling and response interpretation run in Apple code.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -20,6 +19,7 @@ use super::session::{
 use super::terms_adapter::install_terms_action_adapter;
 use super::{Error, Guest, Payload, Result, Runtime, Uc, Value, codec, fail, go_float};
 use crate::gourl;
+use crate::hex;
 use crate::http::{BoxError, Header, HttpResponse, Transport};
 
 /// Signs a request body, as Go's `Sign func([]byte) ([]byte, error)`.
@@ -327,13 +327,6 @@ fn execute(uc: &mut Uc, mut input: Request) -> Result<HttpResponse> {
         response.headers.del("Content-Length");
     }
     Ok(response)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 /// Go's `%T` of an exported value.

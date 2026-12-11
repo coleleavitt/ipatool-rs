@@ -75,6 +75,7 @@ impl Cache<'_> {
                     table.indirect_symbols = super::le32_words(&encoded);
                     dysymtab = Some(table);
                 }
+                // Only the symbol tables are read here.
                 _ => {}
             }
         }

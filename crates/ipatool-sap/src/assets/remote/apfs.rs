@@ -532,9 +532,11 @@ impl<'a> Extractor<'a> {
                         {
                             resource = Some((le64(data), le64(&data[8..])));
                         }
+                        // Other extended attributes do not affect the file contents.
                         _ => {}
                     }
                 }
+                // Other record types (names, sibling links, ...) are not needed to read data.
                 _ => {}
             }
         }

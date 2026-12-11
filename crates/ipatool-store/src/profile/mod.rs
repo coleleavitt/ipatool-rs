@@ -131,7 +131,7 @@ fn decode_artifact(item: &Artifact) -> Result<Vec<u8>, Error> {
     if data.len() != item.size {
         return Err(Error::DecodedSize(item.name));
     }
-    if hex(&Sha256::digest(&data)) != item.sha256 {
+    if crate::hex(&Sha256::digest(&data)) != item.sha256 {
         return Err(Error::Integrity(item.name));
     }
     Ok(data)
@@ -155,20 +155,6 @@ fn validate(profile: &Profile, pages: &[u8], plugin: &[u8]) -> Result<(), Error>
         }
     }
     Ok(())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    bytes
-        .iter()
-        .flat_map(|byte| {
-            [
-                DIGITS[usize::from(byte >> 4)],
-                DIGITS[usize::from(byte & 15)],
-            ]
-        })
-        .map(char::from)
-        .collect()
 }
 
 #[cfg(test)]

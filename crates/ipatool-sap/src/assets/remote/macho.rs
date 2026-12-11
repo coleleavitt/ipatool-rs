@@ -540,6 +540,7 @@ impl File {
                         dysymtab.indirect_symbols = super::le32_words(table);
                     }
                 }
+                // Other commands carry no table data to load.
                 _ => {}
             }
         }
@@ -659,6 +660,7 @@ impl File {
                         *existing = table;
                     }
                 }
+                // Only the symbol commands are replaced.
                 _ => {}
             }
         }
@@ -845,6 +847,7 @@ impl File {
                     )
                     .unwrap_or(u32::MAX);
                 }
+                // Go remaps only the segments and these two link-edit commands here.
                 _ => {}
             }
         }

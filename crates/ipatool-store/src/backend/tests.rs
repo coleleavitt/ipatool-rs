@@ -60,6 +60,7 @@ fn serve_connection(stream: TcpStream) {
                 "cookie" => value.clone_into(&mut cookie),
                 "connection" => close = value.eq_ignore_ascii_case("close"),
                 "content-length" => length = value.parse().unwrap_or(0),
+                // The fixture server needs no other request headers.
                 _ => {}
             }
         }
@@ -75,6 +76,7 @@ fn serve_connection(stream: TcpStream) {
                 return;
             }
             "/stream" => {
+                // Fixture server: a client that hangs up early is not a test failure.
                 let _ = write!(
                     stream,
                     "HTTP/1.1 200 OK\r\n{common}Transfer-Encoding: chunked\r\n\r\n5\r\nfirst\r\n"

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::Value as Json;
 
 use super::*;
+use crate::hex;
 
 fn oracle() -> Json {
     serde_json::from_str(include_str!("../../../tests/fixtures/network-oracle.json"))
@@ -40,13 +41,6 @@ fn value(typed: &Json) -> Value {
         })),
         other => panic!("unknown oracle value type {other}"),
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, b| {
-        let _ = write!(text, "{b:02x}");
-        text
-    })
 }
 
 #[test]

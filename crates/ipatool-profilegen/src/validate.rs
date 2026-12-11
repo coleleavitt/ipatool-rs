@@ -133,6 +133,7 @@ fn validate(
             Some(actual) if actual != value => {
                 return Err(Error::failed(format!("constant string mismatch at {key}")));
             }
+            // Equal, or absent outside the Store images that are regenerated.
             _ => {}
         }
     }
@@ -145,6 +146,7 @@ fn validate(
             Some(actual) if !equal_constant(actual, value) => {
                 return Err(Error::failed(format!("constant object mismatch at {key}")));
             }
+            // Equal, or absent outside the Store images that are regenerated.
             _ => {}
         }
     }
@@ -317,6 +319,7 @@ fn compare_metadata(
                         "swift type identity mismatch: {key}"
                     )));
                 }
+                // Other kinds carry no layout or identity word to compare.
                 _ => {}
             }
         }

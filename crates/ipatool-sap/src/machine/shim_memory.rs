@@ -131,7 +131,8 @@ fn calloc(uc: &mut Uc) -> Result<()> {
     if total != 0
         && let Err(error) = uc.write_mem(address, &zeroes(total)?)
     {
-        let _ = release(uc, address);
+        // Best effort: the memory error is the one worth reporting.
+        release(uc, address).ok();
         return Err(error.wrap("clear allocated guest memory"));
     }
     uc.set_result(address)
@@ -163,12 +164,14 @@ fn realloc(uc: &mut Uc) -> Result<()> {
     let data = match uc.read_mem(old_address, old.size) {
         Ok(data) => data,
         Err(error) => {
-            let _ = release(uc, new_address);
+            // Best effort: the memory error is the one worth reporting.
+            release(uc, new_address).ok();
             return Err(error.wrap("read reallocated guest memory"));
         }
     };
     if let Err(error) = uc.write_mem(new_address, &data) {
-        let _ = release(uc, new_address);
+        // Best effort: the memory error is the one worth reporting.
+        release(uc, new_address).ok();
         return Err(error.wrap("write reallocated guest memory"));
     }
     release(uc, old_address)?;
@@ -282,7 +285,8 @@ fn mmap(uc: &mut Uc) -> Result<()> {
         return super::shim_platform::return_minus_one(uc);
     };
     if let Err(error) = uc.write_mem(address, &zeroes(length)?) {
-        let _ = release(uc, address);
+        // Best effort: the memory error is the one worth reporting.
+        release(uc, address).ok();
         return Err(error.wrap("clear mapped guest memory"));
     }
     uc.set_result(address)
@@ -303,11 +307,13 @@ fn vm_allocate(uc: &mut Uc) -> Result<()> {
         return uc.set_result(3); // KERN_NO_SPACE
     };
     if let Err(error) = uc.write_mem(address, &zeroes(size)?) {
-        let _ = release(uc, address);
+        // Best effort: the memory error is the one worth reporting.
+        release(uc, address).ok();
         return Err(error.wrap("clear allocated VM memory"));
     }
     if let Err(error) = uc.write_u64(field, address) {
-        let _ = release(uc, address);
+        // Best effort: the memory error is the one worth reporting.
+        release(uc, address).ok();
         return Err(error);
     }
     uc.set_result(0)

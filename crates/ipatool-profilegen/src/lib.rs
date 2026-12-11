@@ -52,6 +52,7 @@ pub(crate) fn digest(data: &[u8]) -> String {
 #[must_use]
 pub fn hex(data: &[u8]) -> String {
     data.iter().fold(String::new(), |mut text, byte| {
+        // Writing to a String cannot fail.
         let _ = write!(text, "{byte:02x}");
         text
     })

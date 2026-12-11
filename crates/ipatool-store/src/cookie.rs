@@ -18,29 +18,8 @@ pub(crate) struct Cookie {
     pub http_only: bool,
 }
 
-fn is_token_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric()
-        || matches!(
-            c,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'&'
-                | b'\''
-                | b'*'
-                | b'+'
-                | b'-'
-                | b'.'
-                | b'^'
-                | b'_'
-                | b'`'
-                | b'|'
-                | b'~'
-        )
-}
-
 fn is_token(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(is_token_byte)
+    !value.is_empty() && value.bytes().all(crate::http::is_token_byte)
 }
 
 /// Go's `textproto.TrimString`.
@@ -206,6 +185,7 @@ pub(crate) fn parse_set_cookie(line: &str) -> Option<Cookie> {
                 cookie.expires =
                     parse_expires(&value, b' ').or_else(|| parse_expires(&value, b'-'));
             }
+            // Go ignores attributes it does not know.
             _ => {}
         }
     }

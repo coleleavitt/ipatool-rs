@@ -1,7 +1,6 @@
 //! Go `runtime.go`: guest memory, object table, message entry and the step dispatcher.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +16,7 @@ use super::network::NetworkState;
 use super::profile_pages::{ProfileMemory, write_profile_pages};
 use super::value::{Payload, Value};
 use super::{Context as _, Error, Result, fail};
+use crate::hex;
 use crate::profile::{self, Class};
 
 pub(crate) const HEAP_BASE: u64 = 0x4000_0000_0000;
@@ -568,13 +568,6 @@ impl ProfileMemory for Uc<'_> {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
-}
-
 /// Go's `Runtime`: one `AppleMediaServices` guest. Guest objects live until it is dropped.
 pub struct Runtime {
     pub(crate) uc: Uc<'static>,
@@ -764,7 +757,8 @@ fn install_guard(uc: &mut Uc, allowed: HashSet<u64>) -> Result<()> {
             if state.guard_error.is_none() {
                 state.guard_error = Some(error.to_string());
             }
-            let _ = uc.emu_stop();
+            // The guard error is already recorded and fails the run; a failed stop adds nothing.
+            uc.emu_stop().ok();
         }
     }
     uc.st().guard = Some(allowed);
@@ -862,7 +856,8 @@ fn step(uc: &mut Uc, address: u64) {
         uc.st().fault = Some(Error::msg(format!(
             "guest bridge at {address:#x}: runtime: {error}; recent={trace}"
         )));
-        let _ = uc.emu_stop();
+        // The fault is already recorded and fails the run; a failed stop adds nothing.
+        uc.emu_stop().ok();
     }
 }
 
