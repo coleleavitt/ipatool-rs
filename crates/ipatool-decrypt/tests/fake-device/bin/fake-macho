@@ -148,7 +148,6 @@ def helper(args):
         args = args[1:]
     if args[0] != "decrypt" or "--execs-only" not in args:
         return 2
-    skip_appex = "--skip-appex" in args
     bundle_id, bundle = [arg for arg in args[1:] if not arg.startswith("--")][:2]
     app = os.path.basename(bundle)
     event("bundle.begin", src=bundle, msg=f"decrypting {bundle_id}")
@@ -157,8 +156,6 @@ def helper(args):
         for name in sorted(files):
             path = os.path.join(folder, name)
             relative = os.path.relpath(path, bundle)
-            if skip_appex and ".appex/" in relative + "/":
-                continue
             with open(path, "rb") as handle:
                 plain = decrypted(handle.read())
             if plain is None:

@@ -48,6 +48,7 @@ fn inspect(data: &[u8]) -> (u32, (u32, u32), plist::Dictionary) {
             0x1d => {
                 entitlements = Some(signature_entitlements(&data[le32(data, at + 8) as usize..]));
             }
+            // The other load commands say nothing about the target or entitlements.
             _ => {}
         }
         at += size;

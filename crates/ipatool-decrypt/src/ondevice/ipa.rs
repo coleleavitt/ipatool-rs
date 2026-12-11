@@ -11,19 +11,11 @@ use ipatool_appstore::IpaReader;
 use plist::{Dictionary, Value};
 use sha2::{Digest as _, Sha256};
 
-use super::macho;
+use crate::ipa::is_excluded_ipa_entry;
 
 /// An IPA failure, with the message ipadecrypt uses.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// The app supports none of the device's family (`ErrDeviceFamilyMismatch`).
-    #[error("app supports device family {supported:?}, device is {device} ({})", device_family_name(*device))]
-    DeviceFamilyMismatch {
-        /// The app's `UIDeviceFamily`.
-        supported: Vec<u64>,
-        /// The device's family.
-        device: u64,
-    },
     /// Reading or writing failed.
     #[error("{context}: {source}")]
     Io {
@@ -44,18 +36,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 fn io_err(context: impl Into<String>) -> impl FnOnce(std::io::Error) -> Error {
     let context = context.into();
     move |source| Error::Io { context, source }
-}
-
-/// The name of a `UIDeviceFamily` value (`DeviceFamilyName`).
-#[must_use]
-pub fn device_family_name(family: u64) -> &'static str {
-    match family {
-        1 => "iPhone",
-        2 => "iPad",
-        3 => "Apple TV",
-        4 => "Apple Watch",
-        _ => "unknown",
-    }
 }
 
 fn open(path: &Path) -> Result<IpaReader> {
@@ -87,30 +67,6 @@ fn is_main_info_plist(name: &str) -> bool {
 fn is_watch_path(name: &str) -> bool {
     let parts: Vec<&str> = name.split('/').collect();
     parts.len() >= 3 && parts[0] == "Payload" && parts[1].ends_with(".app") && parts[2] == "Watch"
-}
-
-/// Inside an `.appex` bundle (`isAppExtPath`).
-fn is_app_extension_path(name: &str) -> bool {
-    name.contains(".appex/")
-}
-
-/// The members the helper's on-device zip leaves out (`isExcludedIPAEntry`): `FairPlay`
-/// records, symbols, `iTunes` metadata and, unless `keep_watch`, the Watch app.
-pub(crate) fn is_excluded(name: &str, keep_watch: bool) -> bool {
-    let name = name.trim_end_matches('/');
-    if matches!(
-        name,
-        "iTunesMetadata.plist" | "Payload/iTunesMetadata.plist" | "Payload/iTunesArtwork"
-    ) || name == "Payload/META-INF"
-        || name.starts_with("Payload/META-INF/")
-    {
-        return true;
-    }
-    name.split('/').skip(2).any(|segment| match segment {
-        "Watch" | "WatchKitSupport2" => !keep_watch,
-        "SC_Info" | "BCSymbolMaps" | "Symbols" => true,
-        _ => segment.ends_with(".dSYM"),
-    })
 }
 
 /// The main `Info.plist`: its member name and dictionary.
@@ -211,20 +167,18 @@ fn device_families(value: Option<&Value>) -> Vec<u64> {
 }
 
 /// Writes to `dst` a copy of `src` that the device installs (`PatchForInstall`): a
-/// `MinimumOSVersion` above `ios_version` lowered to it, with `patch_device_type` the
-/// device's family added to `UIDeviceFamily`, and the Watch app dropped. Nothing is
+/// `MinimumOSVersion` above `ios_version` lowered to it, the device's family added to a
+/// `UIDeviceFamily` that lacks it, and the Watch app dropped. Nothing is
 /// written when nothing changes. The decrypted output is assembled from the unpatched
 /// source, so none of this reaches it (ipadecrypt #19).
 ///
 /// # Errors
-/// [`Error::DeviceFamilyMismatch`] before writing anything when the app does not support
-/// the device and `patch_device_type` is off; I/O failures.
+/// On I/O failures.
 pub fn patch_for_install(
     src: &Path,
     dst: &Path,
     ios_version: &str,
     device_family: u64,
-    patch_device_type: bool,
 ) -> Result<PatchResult> {
     let reader = open(src)?;
     let mut result = PatchResult::default();
@@ -245,12 +199,6 @@ pub fn patch_for_install(
         }
         let supported = device_families(info.get("UIDeviceFamily"));
         if device_family > 0 && !supported.is_empty() && !supported.contains(&device_family) {
-            if !patch_device_type {
-                return Err(Error::DeviceFamilyMismatch {
-                    supported,
-                    device: device_family,
-                });
-            }
             let mut expanded = supported.clone();
             expanded.push(device_family);
             info.insert(
@@ -310,7 +258,9 @@ fn write_ipa(
             .sync_all()
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(path);
+        // Best effort: the write error is the one to report; a partial file left behind
+        // does not change it.
+        std::fs::remove_file(path).ok();
     }
     result.map_err(io_err(format!("write {}", path.display())))
 }
@@ -344,195 +294,34 @@ pub fn main_executable_sha256(path: &Path) -> Result<(String, String)> {
     Ok((executable.to_owned(), crate::hex(&digest)))
 }
 
-/// Writes the decrypted IPA (`Assemble`): every member of `src` except the excluded ones,
+/// Writes the decrypted IPA (`Assemble`): every member of `src` except the excluded ones
+/// (the Watch app among them: the device cannot decrypt it, it never runs on the phone),
 /// with the helper's decrypted Mach-Os in place of the encrypted ones.
 ///
 /// # Errors
 /// If the source cannot be read or the output written.
-pub fn assemble(
-    src: &Path,
-    dst: &Path,
-    substitutes: &BTreeMap<String, Vec<u8>>,
-    keep_watch: bool,
-) -> Result<()> {
+pub fn assemble(src: &Path, dst: &Path, substitutes: &BTreeMap<String, Vec<u8>>) -> Result<()> {
     let reader = open(src)?;
     let substitutes: BTreeMap<String, Vec<u8>> = substitutes
         .iter()
-        .filter(|(name, _)| !is_excluded(name, keep_watch))
+        .filter(|(name, _)| !is_excluded_ipa_entry(name))
         .map(|(name, data)| (name.clone(), data.clone()))
         .collect();
     write_ipa(dst, |out| {
-        reader.rewrite(out, &substitutes, |name| !is_excluded(name, keep_watch))
+        reader.rewrite(out, &substitutes, |name| !is_excluded_ipa_entry(name))
     })
 }
 
-/// One Mach-O that does not match its source (`VerifyMismatch`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mismatch {
-    /// The member.
-    pub name: String,
-    /// Why.
-    pub reason: String,
-}
-
-/// What [`verify`] found (`VerifyResult`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct VerifyResult {
-    /// The source-free checks: `cryptid` and zero fill.
-    pub verification: crate::Verification,
-    /// Mach-Os also compared with the source.
-    pub compared: usize,
-    /// Mach-Os that differ from the source outside the decrypted region.
-    pub mismatches: Vec<Mismatch>,
-    /// Mach-Os the source does not have.
-    pub missing: Vec<String>,
-}
-
-impl VerifyResult {
-    /// No still-encrypted, zero-filled or mismatching Mach-O (`OK`).
-    #[must_use]
-    pub fn ok(&self) -> bool {
-        self.verification.ok() && self.mismatches.is_empty()
-    }
-}
-
 /// Checks every Mach-O under `Payload/` of `output` (`Verify`): `cryptid` is 0 and the
-/// decrypted region is not all zeros; with `source`, each also matches its source slice
-/// except for the `cryptid` word and the decrypted region (`--extra-verify`), which then
-/// stands in for the zero-fill check. With `skip_app_extensions`, `.appex` members are
-/// ignored.
+/// decrypted region is not all zeros.
 ///
 /// # Errors
-/// If an IPA cannot be read.
-pub fn verify(
-    output: &Path,
-    source: Option<&Path>,
-    skip_app_extensions: bool,
-) -> Result<VerifyResult> {
+/// If the IPA cannot be read.
+pub fn verify(output: &Path) -> Result<crate::Verification> {
     let out = open(output)?;
     let members = out.members().map(|(name, data)| {
         data.map(|data| (name.to_owned(), data))
             .map_err(|error| crate::Error::io(format!("read {name}"), error))
     });
-    let verification = crate::verify::verify_members(members, skip_app_extensions)
-        .map_err(|error| Error::Other(error.to_string()))?;
-    let mut result = VerifyResult {
-        verification,
-        ..VerifyResult::default()
-    };
-    let Some(source) = source else {
-        return Ok(result);
-    };
-    let src = open(source)?;
-    let source_names: std::collections::HashSet<&str> = src.names().into_iter().collect();
-    let unchecked: std::collections::HashSet<String> = result
-        .verification
-        .still_encrypted
-        .iter()
-        .chain(&result.verification.skipped)
-        .cloned()
-        .collect();
-    for name in out.names() {
-        if !name.starts_with("Payload/")
-            || name.ends_with('/')
-            || (skip_app_extensions && is_app_extension_path(name))
-            || unchecked.contains(name)
-        {
-            continue;
-        }
-        let Some(data) = read(&out, name)?.filter(|data| macho::is_magic(data)) else {
-            continue;
-        };
-        if source_names.contains(name) {
-            result
-                .verification
-                .all_zero_crypt
-                .retain(|zeroed| zeroed != name);
-            compare_with_source(&src, name, &data, &mut result)?;
-        } else {
-            result.missing.push(name.to_owned());
-        }
-    }
-    Ok(result)
-}
-
-/// Compares a decrypted member with its source member, recording the outcome.
-fn compare_with_source(
-    src: &IpaReader,
-    name: &str,
-    data: &[u8],
-    result: &mut VerifyResult,
-) -> Result<()> {
-    let source = read(src, name)?.unwrap_or_default();
-    // A source that is not a Mach-O is nothing FairPlay touches.
-    if !macho::is_magic(&source) {
-        return Ok(());
-    }
-    match compare_slice(data, &source) {
-        Some(reason) => result.mismatches.push(Mismatch {
-            name: name.to_owned(),
-            reason,
-        }),
-        None => result.compared += 1,
-    }
-    Ok(())
-}
-
-/// Why `output` is not a decryption of `source`, or `None` when it is
-/// (`compareMachOSlice`). A fat output must equal the source; a thin one is compared
-/// with the source slice of its CPU type.
-fn compare_slice(output: &[u8], source: &[u8]) -> Option<String> {
-    let source = if macho::is_fat(output) {
-        source
-    } else {
-        let slices = match macho::slices(output) {
-            Ok(slices) => slices,
-            Err(error) => return Some(format!("parse output: {error}")),
-        };
-        match macho::pick_slice(source, slices[0].cpu, slices[0].sub) {
-            Ok(slice) => slice,
-            Err(error) => return Some(format!("match source slice: {error}")),
-        }
-    };
-    if output.len() != source.len() {
-        return Some(format!(
-            "size differs: output={} source={}",
-            output.len(),
-            source.len()
-        ));
-    }
-    let info = match macho::read_encryption_info(source) {
-        Ok(info) if info.cryptid != 0 => info,
-        _ => {
-            return (output != source).then(|| "output differs from unencrypted source".to_owned());
-        }
-    };
-    let cryptid = info.cryptid_offset;
-    let (start, end) = (info.cryptoff, info.cryptoff + info.cryptsize);
-    if end > output.len() {
-        return Some("crypt region exceeds file".to_owned());
-    }
-    if output[..cryptid] != source[..cryptid] {
-        return Some("bytes before cryptid differ".to_owned());
-    }
-    if output[cryptid..cryptid + 4] != [0; 4] {
-        return Some("cryptid not zeroed".to_owned());
-    }
-    if start < cryptid + 4 || output[cryptid + 4..start] != source[cryptid + 4..start] {
-        return Some("load-commands between cryptid and cryptoff differ".to_owned());
-    }
-    if output[end..] != source[end..] {
-        return Some("bytes after encrypted region differ (LINKEDIT/etc)".to_owned());
-    }
-    let region = &output[start..end];
-    if region.iter().all(|&byte| byte == 0) {
-        return Some("crypt region is all zeros (decrypt produced no plaintext)".to_owned());
-    }
-    if region == &source[start..end] {
-        return Some(
-            "crypt region byte-equal to source ciphertext (cryptid zeroed without decrypting)"
-                .to_owned(),
-        );
-    }
-    None
+    crate::verify::verify_members(members).map_err(|error| Error::Other(error.to_string()))
 }

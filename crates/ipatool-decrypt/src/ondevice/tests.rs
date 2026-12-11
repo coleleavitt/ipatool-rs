@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::device::{classify_jailbreak, device_family_from_model, parse_probe};
 use super::events::{Frames, Progress, parse_event};
-use super::ipa::{self, compare_versions, is_excluded};
+use super::ipa::{self, compare_versions};
 use super::*;
 use crate::testutil;
 
@@ -184,25 +184,6 @@ fn compares_versions_like_go() {
 }
 
 #[test]
-fn excludes_what_the_device_zip_leaves_out() {
-    for name in [
-        "iTunesMetadata.plist",
-        "Payload/iTunesArtwork",
-        "Payload/META-INF/x",
-        "Payload/App.app/SC_Info/App.sinf",
-        "Payload/App.app/App.dSYM/x",
-        "Payload/App.app/Watch/W.app/W",
-        "Payload/App.app/Frameworks/F.framework/BCSymbolMaps/x",
-    ] {
-        assert!(is_excluded(name, false), "{name}");
-    }
-    assert!(!is_excluded("Payload/App.app/Watch/W.app/W", true));
-    assert!(!is_excluded("Payload/App.app/App", false));
-    // Only segments inside the .app count.
-    assert!(!is_excluded("Payload/Watch", false));
-}
-
-#[test]
 fn patches_info_plist_for_the_device_and_keeps_the_source() {
     let dir = tempfile::tempdir().unwrap();
     let binary = testutil::macho(1, 0xaa);
@@ -216,14 +197,7 @@ fn patches_info_plist_for_the_device_and_keeps_the_source() {
         ],
     );
     let patched = dir.path().join("patched.ipa");
-    let error = ipa::patch_for_install(&source, &patched, "16.4.1", 1, false).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "app supports device family [2], device is 1 (iPhone)"
-    );
-    assert!(!patched.exists());
-
-    let result = ipa::patch_for_install(&source, &patched, "16.4.1", 1, true).unwrap();
+    let result = ipa::patch_for_install(&source, &patched, "16.4.1", 1).unwrap();
     assert_eq!(result.previous_min_os.as_deref(), Some("17.0"));
     assert_eq!(result.device_family, Some((vec![2], vec![2, 1])));
     assert_eq!(result.watch_removed, 1);
@@ -244,7 +218,7 @@ fn patches_info_plist_for_the_device_and_keeps_the_source() {
     );
     let none = dir.path().join("none.ipa");
     assert!(
-        !ipa::patch_for_install(&unchanged, &none, "16.4.1", 1, false)
+        !ipa::patch_for_install(&unchanged, &none, "16.4.1", 1)
             .unwrap()
             .changed()
     );
@@ -298,7 +272,7 @@ fn assembles_and_verifies_the_decrypted_ipa() {
             b"dropped".to_vec(),
         ),
     ]);
-    ipa::assemble(&source, &output, &records, false).unwrap();
+    ipa::assemble(&source, &output, &records).unwrap();
     let out = members(&output);
     assert_eq!(
         out.keys().collect::<Vec<_>>(),
@@ -306,87 +280,29 @@ fn assembles_and_verifies_the_decrypted_ipa() {
     );
     assert_eq!(out["Payload/App.app/App"], decrypted);
 
-    let result = ipa::verify(&output, Some(&source), false).unwrap();
+    let result = ipa::verify(&output).unwrap();
     assert!(result.ok(), "{result:?}");
-    assert_eq!((result.verification.scanned, result.compared), (1, 1));
+    assert_eq!(result.scanned, 1);
 
-    // Still encrypted, zero-filled, or the ciphertext with cryptid cleared.
-    // The cryptid word follows the 32-byte header and four words of the command.
-    let mut cleared = encrypted.clone();
-    cleared[48..52].fill(0);
-    let cases: [(&str, Vec<u8>, &str); 3] = [
-        ("still", encrypted.clone(), "still"),
-        (
-            "zero",
-            testutil::macho(0, 0),
-            "crypt region is all zeros (decrypt produced no plaintext)",
-        ),
-        (
-            "same",
-            cleared,
-            "crypt region byte-equal to source ciphertext (cryptid zeroed without decrypting)",
-        ),
-    ];
-    for (name, binary, want) in cases {
-        let bad = dir.path().join(format!("{name}.ipa"));
-        ipa::assemble(
-            &source,
-            &bad,
-            &BTreeMap::from([("Payload/App.app/App".to_owned(), binary)]),
-            false,
-        )
-        .unwrap();
-        let result = ipa::verify(&bad, Some(&source), false).unwrap();
-        assert!(!result.ok(), "{name}");
-        if want == "still" {
-            assert_eq!(result.verification.still_encrypted, ["Payload/App.app/App"]);
-        } else {
-            assert_eq!(result.mismatches[0].reason, want, "{name}");
-        }
-    }
-    // Without the source the zero fill is caught by the source-free check.
+    // Still encrypted, or zero-filled where the plaintext should be.
+    let still = dir.path().join("still.ipa");
+    ipa::assemble(
+        &source,
+        &still,
+        &BTreeMap::from([("Payload/App.app/App".to_owned(), encrypted)]),
+    )
+    .unwrap();
+    let result = ipa::verify(&still).unwrap();
+    assert_eq!(result.still_encrypted, ["Payload/App.app/App"]);
+    assert!(!result.ok());
     let zero = dir.path().join("zero.ipa");
-    assert_eq!(
-        ipa::verify(&zero, None, false)
-            .unwrap()
-            .verification
-            .all_zero_crypt,
-        ["Payload/App.app/App"]
-    );
-}
-
-#[test]
-fn decides_when_the_device_takes_over() {
-    let verification = |still: usize, zero: usize| crate::Verification {
-        scanned: still + zero,
-        still_encrypted: vec!["a".into(); still],
-        all_zero_crypt: vec!["b".into(); zero],
-        skipped: Vec::new(),
-    };
-    assert!(offline_failure_needs_device(
-        &crate::Error::NoArcadeCredential
-    ));
-    assert!(offline_failure_needs_device(&crate::Error::Verify(
-        verification(1, 0)
-    )));
-    assert!(!offline_failure_needs_device(&crate::Error::Verify(
-        verification(1, 1)
-    )));
-    assert!(offline_failure_needs_device(&crate::Error::Format(
-        "unsupported SUPF format".into()
-    )));
-    let wrong_account = crate::Error::Binary {
-        path: "Payload/App.app/App".into(),
-        source: Box::new(crate::Error::Format(
-            "credential does not decode this SINF priv record".into(),
-        )),
-    };
-    assert!(!offline_failure_needs_device(&wrong_account));
-    assert!(!offline_failure_needs_device(&crate::Error::OutputExists(
-        "x".into()
-    )));
-    assert!(Uninstall::IfInstalled.decide(true));
-    assert!(!Uninstall::IfInstalled.decide(false));
-    assert!(Uninstall::Always.decide(false));
-    assert!(!Uninstall::Never.decide(true));
+    ipa::assemble(
+        &source,
+        &zero,
+        &BTreeMap::from([("Payload/App.app/App".to_owned(), testutil::macho(0, 0))]),
+    )
+    .unwrap();
+    let result = ipa::verify(&zero).unwrap();
+    assert_eq!(result.all_zero_crypt, ["Payload/App.app/App"]);
+    assert!(!result.ok());
 }

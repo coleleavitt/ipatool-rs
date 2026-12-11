@@ -45,5 +45,5 @@ pub use crate::core::{
     decrypt_binary, derive_work16, is_arcade_sinf, pclass_page_key_offset,
 };
 pub use crate::error::{Error, Result};
-pub use crate::ipa::{Credentials, Options, Summary, decrypt_ipa};
+pub use crate::ipa::{Credentials, Summary, decrypt_ipa};
 pub use crate::verify::Verification;

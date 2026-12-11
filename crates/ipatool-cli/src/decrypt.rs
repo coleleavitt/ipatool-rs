@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use ipatool_appstore::StoreSession;
+use ipatool_decrypt::Credentials;
 use ipatool_decrypt::ssh::DeviceConfig;
-use ipatool_decrypt::{Credentials, Options};
 use serde_json::json;
 
 use crate::BoxError;
@@ -269,7 +269,7 @@ async fn offline(
     );
     // Decryption is CPU- and IO-bound; keep it off the async runtime thread.
     let summary = tokio::task::spawn_blocking(move || {
-        ipatool_decrypt::decrypt_ipa(&input, &output, &credentials, Options::default())
+        ipatool_decrypt::decrypt_ipa(&input, &output, &credentials)
     })
     .await
     .map_err(|error| format!("decryption task failed: {error}"))??;
