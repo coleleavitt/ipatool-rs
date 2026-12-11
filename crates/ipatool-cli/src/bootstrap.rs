@@ -20,7 +20,7 @@ pub struct BootstrapArgs {
     #[command(flatten)]
     device: DeviceArgs,
     /// Mint again even when a credential is already saved.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
+    #[arg(long)]
     remint: bool,
 }
 

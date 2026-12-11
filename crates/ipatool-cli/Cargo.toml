@@ -12,8 +12,10 @@ name = "ipatool"
 path = "src/main.rs"
 
 [features]
-# GPL-3.0-or-later: a binary built with this feature links the GPL `ipatool-decrypt`
-# crate and is therefore GPL-3. The default build does not.
+# On by default. GPL-3.0-or-later: a binary built with this feature links the GPL
+# `ipatool-decrypt` crate and is therefore GPL-3. Build with `--no-default-features`
+# for an MIT binary without `decrypt` and `decrypt-bootstrap`.
+default = ["decrypt"]
 decrypt = ["dep:ipatool-decrypt", "dep:tempfile"]
 
 [dependencies]

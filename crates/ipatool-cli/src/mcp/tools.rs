@@ -197,7 +197,8 @@ pub(crate) async fn search(store: &impl Store, input: SearchInput) -> Result<Sea
     if limit < 1 {
         return Err("limit must be greater than 0".to_owned());
     }
-    let platform = parse_platform_filter(&input.platform).map_err(|error| error.to_string())?;
+    let platform =
+        parse_platform_filter(Some(input.platform.as_str())).map_err(|error| error.to_string())?;
     with_mcp_account(store, async |account: &Account| {
         let apps = store.search(account, &input.term, limit, platform).await?;
         Ok(SearchOutput {
@@ -217,7 +218,7 @@ impl AppInput {
         if self.app_id < 0 || (self.app_id == 0 && self.bundle_id.trim().is_empty()) {
             return Err("a positive app ID or a bundle identifier must be specified".to_owned());
         }
-        parse_platform_filter(&self.platform).map_err(|error| error.to_string())
+        parse_platform_filter(Some(self.platform.as_str())).map_err(|error| error.to_string())
     }
 }
 
@@ -370,7 +371,8 @@ pub(crate) async fn list_purchases(
             "max results must be between 1 and {MAX_OWNED_APPS_LIMIT}"
         ));
     }
-    let platform = parse_platform_filter(&input.platform).map_err(|error| error.to_string())?;
+    let platform =
+        parse_platform_filter(Some(input.platform.as_str())).map_err(|error| error.to_string())?;
     with_mcp_account(store, async |account: &Account| {
         let output = store
             .owned_apps(OwnedAppsInput {

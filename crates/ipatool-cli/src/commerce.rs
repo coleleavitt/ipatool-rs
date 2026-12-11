@@ -15,97 +15,72 @@ use ipatool_appstore::{
 };
 use serde_json::json;
 
+use crate::app::{AppArgs, AppRef};
 use crate::output::Output;
 use crate::{BoxError, progress};
 
 #[derive(Args, Clone)]
 pub struct PurchaseArgs {
-    /// ID of the target app.
-    #[arg(short = 'i', long, default_value_t = 0, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
-    app_id: i64,
-    /// The bundle identifier of the target app (overrides the app ID).
-    #[arg(short, long, default_value = "")]
-    bundle_identifier: String,
+    #[command(flatten)]
+    pub(crate) app: AppArgs,
     /// Platform to purchase for: iphone (iOS), ipad (iPadOS), appletv (tvOS), watchos,
     /// visionos, or macos.
-    #[arg(long, default_value = "")]
-    platform: String,
-    #[command(flatten)]
-    _ignored: crate::cobra::IgnoredArgs,
+    #[arg(long)]
+    pub(crate) platform: Option<String>,
 }
 
 #[derive(Args, Clone)]
 pub struct DownloadArgs {
-    /// ID of the target app (required).
-    #[arg(short = 'i', long, default_value_t = 0, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
-    app_id: i64,
-    /// The bundle identifier of the target app (overrides the app ID when found).
-    #[arg(short, long, default_value = "")]
-    bundle_identifier: String,
-    /// The destination path of the downloaded app package.
-    #[arg(short, long, default_value = "")]
-    output: String,
-    /// External version identifier of the target app (defaults to latest version when not
-    /// specified).
-    #[arg(long, default_value = "")]
-    external_version_id: String,
+    #[command(flatten)]
+    pub(crate) app: AppArgs,
+    /// Where to save the package: a file path, or a directory for the default name
+    /// (default: the current directory).
+    #[arg(short, long)]
+    pub(crate) output: Option<String>,
+    /// External version identifier of the version to download (default: the latest).
+    #[arg(long)]
+    pub(crate) external_version_id: Option<String>,
     /// Platform to download for: iphone (iOS), ipad (iPadOS), appletv (tvOS), watchos,
     /// visionos, or macos.
-    #[arg(long, default_value = "")]
-    platform: String,
-    /// Obtain a license for the app if needed.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    purchase: bool,
-    /// Download large packages over a single connection instead of parallel ranges.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    no_parallel: bool,
-    #[arg(
-        long,
-        help = "Progress output: auto, bar, json, plain, or none (also settable with IPATOOL_PROGRESS). Without either, a progress bar in interactive sessions"
-    )]
-    progress: Option<String>,
-    #[command(flatten)]
-    _ignored: crate::cobra::IgnoredArgs,
+    #[arg(long)]
+    pub(crate) platform: Option<String>,
 }
 
-#[cfg(feature = "decrypt")]
+/// One package to fetch; `download` and `decrypt` both build it. A missing free license
+/// is obtained on the way (the store refuses to purchase paid apps).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DownloadRequest {
+    pub app: AppRef,
+    /// A file path or a directory; empty for the current directory.
+    pub output: String,
+    /// Empty for the latest version.
+    pub external_version_id: String,
+    pub platform: Option<Platform>,
+}
+
 impl DownloadArgs {
-    /// A download request built by the `decrypt` command (iOS platform, no extra args).
-    pub(crate) fn for_decrypt(
-        app_id: i64,
-        bundle_identifier: String,
-        output: String,
-        external_version_id: String,
-        purchase: bool,
-    ) -> Self {
-        Self {
-            app_id,
-            bundle_identifier,
-            output,
-            external_version_id,
-            platform: String::new(),
-            purchase,
-            no_parallel: false,
-            progress: None,
-            _ignored: crate::cobra::IgnoredArgs::default(),
-        }
+    fn request(&self) -> Result<DownloadRequest, BoxError> {
+        Ok(DownloadRequest {
+            app: self.app.resolve()?,
+            output: self.output.clone().unwrap_or_default(),
+            external_version_id: self.external_version_id.clone().unwrap_or_default(),
+            platform: parse_platform_filter(self.platform.as_deref())?,
+        })
     }
 }
 
 #[derive(Args, Clone)]
 pub struct ListPurchasesArgs {
-    /// maximum number of apps to return per page
-    #[arg(short = 'l', long, default_value_t = DEFAULT_OWNED_APPS_LIMIT, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
-    max_results: i64,
-    /// page of owned apps to return
-    #[arg(short, long, default_value_t = 1, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
-    page: i64,
-    /// Filter by platform: iphone (iOS), ipad (iPadOS), appletv (tvOS), visionos, or macos
-    #[arg(long, default_value = "")]
-    platform: String,
+    /// Maximum number of apps per page.
+    #[arg(short = 'l', long, default_value_t = DEFAULT_OWNED_APPS_LIMIT)]
+    pub(crate) max_results: i64,
+    /// Page of owned apps to return.
+    #[arg(short, long, default_value_t = 1)]
+    pub(crate) page: i64,
+    /// Filter by platform: iphone (iOS), ipad (iPadOS), appletv (tvOS), visionos, or macos.
+    #[arg(long)]
+    pub(crate) platform: Option<String>,
 }
-
-pub(crate) const MISSING_APP: &str = "either the app ID or the bundle identifier must be specified";
 
 pub(crate) type AppResult<T> = ipatool_appstore::Result<T>;
 
@@ -283,14 +258,12 @@ pub(crate) async fn purchase(
     store: &impl Store,
     out: &Output,
 ) -> Result<(), BoxError> {
-    if args.app_id == 0 && args.bundle_identifier.is_empty() {
-        return Err(MISSING_APP.into());
-    }
-    let platform = parse_platform_filter(&args.platform)?;
+    let app = args.app.resolve()?;
+    let platform = parse_platform_filter(args.platform.as_deref())?;
     let mut account = store.account_info().await?;
     let mut token_expired = false;
     for attempt in 0..2 {
-        match purchase_attempt(args, platform, store, &mut account, token_expired).await {
+        match purchase_attempt(&app, platform, store, &mut account, token_expired).await {
             Ok(already_owned) => {
                 out.info(json!({ "alreadyOwned": already_owned, "success": true }));
                 return Ok(());
@@ -306,7 +279,7 @@ pub(crate) async fn purchase(
 
 /// One run of Go's `purchaseCmd` retry callback; `Ok(true)` when the app is already owned.
 async fn purchase_attempt(
-    args: &PurchaseArgs,
+    target: &AppRef,
     platform: Option<Platform>,
     store: &impl Store,
     account: &mut Account,
@@ -316,14 +289,14 @@ async fn purchase_attempt(
         *account = store.login(account).await?;
     }
     let mut app = App {
-        id: args.app_id,
+        id: target.app_id,
         ..App::default()
     };
-    if !args.bundle_identifier.is_empty() {
+    if !target.bundle_id.is_empty() {
         app = store
             .lookup(
                 account,
-                &LookupQuery::BundleId(args.bundle_identifier.clone()),
+                &LookupQuery::BundleId(target.bundle_id.clone()),
                 platform,
             )
             .await?;
@@ -352,7 +325,7 @@ pub(crate) async fn list_purchases(
     if args.max_results > MAX_OWNED_APPS_LIMIT {
         return Err(format!("max results must not exceed {MAX_OWNED_APPS_LIMIT}").into());
     }
-    let platform = parse_platform_filter(&args.platform)?;
+    let platform = parse_platform_filter(args.platform.as_deref())?;
     let mut account = store.account_info().await?;
     for attempt in 0..2 {
         if attempt == 1 {
@@ -381,12 +354,11 @@ pub(crate) async fn list_purchases(
     unreachable!("the second attempt returns")
 }
 
-/// Go's `ParsePlatform`, where an empty value means every platform.
-pub(crate) fn parse_platform_filter(value: &str) -> AppResult<Option<Platform>> {
-    if value.is_empty() {
-        Ok(None)
-    } else {
-        value.parse().map(Some)
+/// The platform flag; none (or empty) means every platform.
+pub(crate) fn parse_platform_filter(value: Option<&str>) -> AppResult<Option<Platform>> {
+    match value.filter(|value| !value.is_empty()) {
+        None => Ok(None),
+        Some(value) => value.parse().map(Some),
     }
 }
 
@@ -398,15 +370,17 @@ struct DownloadState {
     purchased: bool,
 }
 
-/// Go's `downloadCmd`: up to three attempts; any step failing with an expired token logs
-/// in again, and with `--purchase` a missing license is obtained first.
+/// Up to three attempts; any step failing with an expired token logs in again, and a
+/// missing license is obtained first.
 pub(crate) async fn download(
     args: &DownloadArgs,
     store: &impl Store,
     interactive: bool,
+    progress: Option<&str>,
     out: &Output,
 ) -> Result<(), BoxError> {
-    let (output, purchased) = download_run(args, store, interactive, out).await?;
+    let request = args.request()?;
+    let (output, purchased) = download_run(&request, store, interactive, progress, out).await?;
     out.info(json!({
         "output": output.destination_path.display().to_string(),
         "purchased": purchased,
@@ -416,20 +390,16 @@ pub(crate) async fn download(
 }
 
 /// The `download` retry loop without the final JSON line: returns the downloaded package
-/// path and whether a license was obtained. `decrypt` reuses it so the download path,
-/// flags and retry/re-login logic are shared.
+/// and whether a license was obtained. `decrypt` reuses it.
 pub(crate) async fn download_run(
-    args: &DownloadArgs,
+    request: &DownloadRequest,
     store: &impl Store,
     interactive: bool,
+    progress: Option<&str>,
     out: &Output,
 ) -> Result<(DownloadOutput, bool), BoxError> {
-    if args.app_id == 0 && args.bundle_identifier.is_empty() {
-        return Err(MISSING_APP.into());
-    }
-    let platform = parse_platform_filter(&args.platform)?;
     let mode = progress::resolve_progress_mode(
-        args.progress.as_deref(),
+        progress,
         std::env::var(progress::PROGRESS_ENVIRONMENT_VARIABLE)
             .ok()
             .as_deref(),
@@ -441,13 +411,12 @@ pub(crate) async fn download_run(
     )?;
     let progress =
         progress::new_progress(mode, Box::new(std::io::stderr()), Box::new(Instant::now));
-    download_with_progress(args, platform, store, progress, out).await
+    download_with_progress(request, store, progress, out).await
 }
 
 /// [`download_run`] after the flag checks, reporting to `progress`.
 pub(crate) async fn download_with_progress(
-    args: &DownloadArgs,
-    platform: Option<Platform>,
+    request: &DownloadRequest,
     store: &impl Store,
     progress: Option<ProgressHandle>,
     out: &Output,
@@ -459,17 +428,16 @@ pub(crate) async fn download_with_progress(
         purchased: false,
     };
     for attempt in 0..3 {
-        let error =
-            match download_attempt(args, platform, store, progress.as_ref(), out, &mut state).await
-            {
-                Ok(output) => return Ok((output, state.purchased)),
-                Err(error) => error,
-            };
+        let error = match download_attempt(request, store, progress.as_ref(), out, &mut state).await
+        {
+            Ok(output) => return Ok((output, state.purchased)),
+            Err(error) => error,
+        };
         state.token_expired = error.is_password_token_expired();
         let license_required = error.is_license_required();
-        // Like Go, a pending purchase stays pending until one succeeds.
+        // A pending purchase stays pending until one succeeds.
         state.purchase_required |= license_required;
-        let retry = state.token_expired || (license_required && args.purchase);
+        let retry = state.token_expired || license_required;
         if attempt == 2 || !retry {
             return Err(error.into());
         }
@@ -479,34 +447,34 @@ pub(crate) async fn download_with_progress(
 
 /// One run of Go's `downloadCmd` retry callback.
 async fn download_attempt(
-    args: &DownloadArgs,
-    platform: Option<Platform>,
+    request: &DownloadRequest,
     store: &impl Store,
     progress: Option<&ProgressHandle>,
     out: &Output,
     state: &mut DownloadState,
 ) -> AppResult<DownloadOutput> {
+    let platform = request.platform;
     report_phase(progress, Phase::Resolving);
     if state.token_expired {
         state.account = store.login(&state.account).await?;
     }
     let mut app = App {
-        id: args.app_id,
-        bundle_id: args.bundle_identifier.clone(),
+        id: request.app.app_id,
+        bundle_id: request.app.bundle_id.clone(),
         ..App::default()
     };
-    if !args.bundle_identifier.is_empty() {
+    if !request.app.bundle_id.is_empty() {
         match store
             .lookup(
                 &state.account,
-                &LookupQuery::BundleId(args.bundle_identifier.clone()),
+                &LookupQuery::BundleId(request.app.bundle_id.clone()),
                 platform,
             )
             .await
         {
             Ok(found) => app = found,
             // Delisted apps may still be downloadable by their numeric ID.
-            Err(ipatool_appstore::Error::AppNotFound) if args.app_id != 0 => {}
+            Err(ipatool_appstore::Error::AppNotFound) if request.app.app_id != 0 => {}
             Err(error) => return Err(error),
         }
     }
@@ -527,11 +495,11 @@ async fn download_attempt(
         .download(DownloadInput {
             account: state.account.clone(),
             app,
-            output_path: args.output.clone(),
+            output_path: request.output.clone(),
             progress: progress.cloned(),
-            external_version_id: args.external_version_id.clone(),
+            external_version_id: request.external_version_id.clone(),
             platform,
-            disable_parallel_download: args.no_parallel,
+            disable_parallel_download: false,
         })
         .await?;
     replicate_download_sinf(store, platform, &output).await?;

@@ -1,5 +1,4 @@
-//! The jailbroken device of `decrypt-bootstrap` and of `decrypt`'s on-device fallback
-//! (behind the `decrypt` feature): its command line options, the device saved as
+//! The jailbroken device of `decrypt-bootstrap` and of `decrypt --on-device`: its command line options, the device saved as
 //! `device.json` in the state directory, and the SSH secrets, which are read from the
 //! environment or asked for and never saved.
 
@@ -42,9 +41,9 @@ pub struct DeviceArgs {
     /// SSH private key file (default: the identity files of ~/.ssh/config, else ~/.ssh/id_*).
     #[arg(long)]
     device_key: Option<PathBuf>,
-    /// Tunnel SSH to the device over USB with iproxy.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", value_parser = crate::cobra::parse_bool)]
-    device_usb: Option<bool>,
+    /// Tunnel SSH to the device over USB with iproxy (kept until --device-host is given).
+    #[arg(long)]
+    device_usb: bool,
     /// UDID of the device: selects it over USB and is checked before minting.
     #[arg(long)]
     device_udid: Option<String>,
@@ -64,8 +63,10 @@ impl DeviceArgs {
         if let Some(key) = &self.device_key {
             config.identity_file = Some(key.clone());
         }
-        if let Some(usb) = self.device_usb {
-            config.usb = usb;
+        if self.device_usb {
+            config.usb = true;
+        } else if self.device_host.is_some() {
+            config.usb = false;
         }
         if let Some(udid) = &self.device_udid {
             config.udid = Some(udid.clone());
@@ -78,7 +79,7 @@ impl DeviceArgs {
             && self.device_port.is_none()
             && self.device_user.is_none()
             && self.device_key.is_none()
-            && self.device_usb.is_none()
+            && !self.device_usb
             && self.device_udid.is_none()
     }
 }
@@ -197,82 +198,22 @@ impl ondevice::Log for OutputLog<'_> {
     }
 }
 
-/// `decrypt`'s on-device fallback options (ipadecrypt `decrypt` flags).
-#[derive(Args, Clone, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent command line flags"
-)]
-pub struct OnDeviceArgs {
-    /// Decrypt on the device even when the offline decryptor could; needs no credential.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    pub on_device: bool,
-    /// Never fall back to decrypting on the device.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    pub no_on_device: bool,
-    /// Uninstall the app from the device afterwards even when it was installed before.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    force_uninstall: bool,
-    /// Keep the app on the device afterwards even when this run installed it.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    no_uninstall: bool,
-    /// Add the device's family to the app's device families when the app does not support it.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    patch_device_type: bool,
-    /// Do not verify the IPA the device decrypted.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    no_verify: bool,
-    /// Also compare the IPA the device decrypted with the source, byte by byte.
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    extra_verify: bool,
-}
-
-impl OnDeviceArgs {
-    /// Rejects contradicting flags with ipadecrypt's messages.
-    pub fn validate(&self) -> Result<(), BoxError> {
-        if self.on_device && self.no_on_device {
-            return Err(
-                "--on-device and --no-on-device are mutually exclusive; pass at most one.".into(),
-            );
-        }
-        if self.force_uninstall && self.no_uninstall {
-            return Err(
-                "--force-uninstall and --no-uninstall are mutually exclusive; pass at most one."
-                    .into(),
-            );
-        }
-        Ok(())
-    }
-
-    fn options(&self, verbose: bool, skip_appex: bool) -> ondevice::Options {
-        ondevice::Options {
-            verbose,
-            skip_app_extensions: skip_appex,
-            patch_device_type: self.patch_device_type,
-            uninstall: if self.force_uninstall {
-                ondevice::Uninstall::Always
-            } else if self.no_uninstall {
-                ondevice::Uninstall::Never
-            } else {
-                ondevice::Uninstall::IfInstalled
-            },
-            verify: if self.no_verify {
-                ondevice::Verify::Off
-            } else if self.extra_verify {
-                ondevice::Verify::Source
-            } else {
-                ondevice::Verify::Basic
-            },
-        }
+/// How `decrypt --on-device` runs: the app is uninstalled afterwards when this run
+/// installed it, the device's family is added when the app does not support it (the output
+/// is built from the unpatched source), and the decrypted IPA is verified.
+fn options(verbose: bool) -> ondevice::Options {
+    ondevice::Options {
+        verbose,
+        skip_app_extensions: false,
+        patch_device_type: true,
+        uninstall: ondevice::Uninstall::IfInstalled,
+        verify: ondevice::Verify::Basic,
     }
 }
 
-/// Decrypts `input` on the device into `output`; with `skip_appex` app extensions stay
-/// encrypted.
+/// Decrypts `input` on the device into `output`.
 pub async fn decrypt_on_device(
     device: &DeviceConfig,
-    args: &OnDeviceArgs,
-    skip_appex: bool,
     input: &Path,
     output: &Path,
     interactive: bool,
@@ -288,7 +229,7 @@ pub async fn decrypt_on_device(
         input,
         &bundle_id,
         output,
-        args.options(out.is_verbose(), skip_appex),
+        options(out.is_verbose()),
         &OutputLog(out),
     )
     .await;

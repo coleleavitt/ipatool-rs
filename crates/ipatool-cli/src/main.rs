@@ -1,8 +1,8 @@
-//! `ipatool` command line interface (Rust port of the Go `cmd` package).
+//! `ipatool` command line interface.
 
+mod app;
 #[cfg(feature = "decrypt")]
 mod bootstrap;
-mod cobra;
 mod commerce;
 #[cfg(feature = "decrypt")]
 mod decrypt;
@@ -16,11 +16,12 @@ mod prompt;
 mod state;
 mod versions;
 
+use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::{Args, CommandFactory as _, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use ipatool_appstore::storeauth::EmulatorStoreAmd;
 use ipatool_appstore::{Account, Client, CookieJar, CountryCode, LookupQuery, keys};
 use ipatool_keychain::{Config, Keychain};
@@ -31,28 +32,31 @@ use crate::output::{Format, Output};
 #[derive(Parser)]
 #[command(
     name = "ipatool",
-    // Cobra prints `ipatool version <version>`.
-    version = concat!("version ", env!("CARGO_PKG_VERSION")),
-    about = "A cli tool for interacting with Apple's ipa files"
+    version,
+    about = "Search, download and decrypt App Store apps"
 )]
 struct Cli {
     /// Output format.
     #[arg(long, global = true, value_enum, default_value_t = Format::Text)]
     format: Format,
-    /// Enables verbose logs.
-    #[arg(long, global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
+    /// Verbose logs.
+    #[arg(short, long, global = true)]
     verbose: bool,
-    /// Run in a non-interactive session.
-    #[arg(long, global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
+    /// Never prompt (also the case when stdin is not a terminal).
+    #[arg(long, global = true)]
     non_interactive: bool,
     /// Passphrase for unlocking the file keychain.
-    #[arg(long, global = true, default_value = "")]
-    keychain_passphrase: String,
+    #[arg(long, global = true)]
+    keychain_passphrase: Option<String>,
     /// Keep this login apart from the default one: keychain entries `<key>/<ID>` and the
     /// cookie file `cookies-<ID>` (letters, digits, '.', '_', '@', '+', '-'; an email
     /// address works).
-    #[arg(long, global = true, default_value = "")]
-    keychain_id: String,
+    #[arg(long, global = true)]
+    keychain_id: Option<String>,
+    /// Download progress: auto, bar, json, plain or none (also `IPATOOL_PROGRESS`). Default: a
+    /// bar when interactive, else none.
+    #[arg(long, global = true)]
+    progress: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -64,11 +68,10 @@ enum Command {
     Auth(AuthCommand),
     /// Search for apps available on the App Store.
     Search {
-        /// The search term. Cobra checks the count when the command runs.
-        #[arg(value_name = "TERM")]
-        args: Vec<String>,
-        /// Maximum amount of search results to retrieve.
-        #[arg(short, long, default_value_t = 5, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
+        /// The search term.
+        term: String,
+        /// Maximum number of results.
+        #[arg(short, long, default_value_t = 5)]
         limit: i64,
         #[command(flatten)]
         store: StoreArgs,
@@ -77,7 +80,7 @@ enum Command {
     /// catalog. Needs no login.
     CatalogVersions {
         #[command(flatten)]
-        app: AppArgs,
+        app: app::AppArgs,
         #[command(flatten)]
         store: StoreArgs,
     },
@@ -97,8 +100,8 @@ enum Command {
         long_about = "Serve App Store tools over the Model Context Protocol using stdio.\nAuthenticate with 'ipatool auth login' before using the tools.\nRuns non-interactively; authentication tools are not exposed."
     )]
     Mcp,
-    /// Download (or read a local .ipa) and decrypt an app offline using a 16-byte
-    /// credential.
+    /// Download (or read local .ipa files) and decrypt one or more apps offline with the
+    /// account's 16-byte credential.
     #[cfg(feature = "decrypt")]
     Decrypt(decrypt::DecryptArgs),
     /// Mint the account's decryption credential on a jailbroken device over SSH (one
@@ -115,40 +118,19 @@ enum AuthCommand {
     /// Login to the App Store.
     Login(login::LoginArgs),
     /// Show current account info.
-    Info(cobra::IgnoredArgs),
+    Info,
     /// Revoke your App Store credentials.
-    Revoke(cobra::IgnoredArgs),
+    Revoke,
 }
 
 #[derive(Args)]
 struct StoreArgs {
     /// Platform: iphone, ipad, appletv, watchos, visionos, or macos.
-    #[arg(long, default_value = "")]
-    platform: String,
+    #[arg(long)]
+    platform: Option<String>,
     /// Storefront country code. Defaults to the logged-in account's storefront.
     #[arg(long)]
     country: Option<CountryCode>,
-}
-
-#[derive(Args)]
-#[group(required = true, multiple = false)]
-struct AppArgs {
-    /// Bundle identifier of the target app.
-    #[arg(short, long)]
-    bundle_identifier: Option<String>,
-    /// Numeric App Store ID of the target app.
-    #[arg(short = 'i', long, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
-    app_id: Option<i64>,
-}
-
-impl AppArgs {
-    fn query(&self) -> LookupQuery {
-        match (&self.bundle_identifier, self.app_id) {
-            (Some(bundle), _) => LookupQuery::BundleId(bundle.clone()),
-            (None, Some(id)) => LookupQuery::AppId(id),
-            (None, None) => unreachable!("clap requires one of the group"),
-        }
-    }
 }
 
 type BoxError = Box<dyn std::error::Error>;
@@ -169,13 +151,12 @@ pub(crate) fn state_dir() -> Result<PathBuf, BoxError> {
     Ok(state::prepare(&home, |name| std::env::var(name).ok())?)
 }
 
-/// `--keychain-id`: `None` for the Go tool's entries. The ID becomes part of keychain
+/// `--keychain-id`: `None` for the default entries. The ID becomes part of keychain
 /// keys and of a file name, so it is limited to characters that are safe in both.
 fn keychain_id(cli: &Cli) -> Result<Option<&str>, BoxError> {
-    let id = cli.keychain_id.as_str();
-    if id.is_empty() {
+    let Some(id) = cli.keychain_id.as_deref().filter(|id| !id.is_empty()) else {
         return Ok(None);
-    }
+    };
     let valid = !id.starts_with('.')
         && id
             .chars()
@@ -213,16 +194,16 @@ async fn country(cli: &Cli, client: &Client, store: &StoreArgs) -> Result<Countr
     Ok(code.parse()?)
 }
 
-/// Go's `interactiveKey`: off with `--non-interactive` and under `mcp`.
+/// Prompts are possible: no `--non-interactive`, not under `mcp`, and stdin is a terminal.
 fn interactive(cli: &Cli) -> bool {
-    !cli.non_interactive && !matches!(cli.command, Command::Mcp)
+    !cli.non_interactive && !matches!(cli.command, Command::Mcp) && std::io::stdin().is_terminal()
 }
 
 /// The Go keychain setup (`cmd/common.go` `newKeychain`).
 async fn open_keychain(cli: &Cli) -> Result<Keychain, BoxError> {
     let id = keychain_id(cli)?.map(str::to_owned);
     let state_dir = state_dir()?;
-    let passphrase = cli.keychain_passphrase.clone();
+    let passphrase = cli.keychain_passphrase.clone().unwrap_or_default();
     let interactive = interactive(cli);
     Ok(Keychain::open(Config {
         service_name: KEYCHAIN_SERVICE_NAME.to_owned(),
@@ -283,7 +264,7 @@ async fn run_auth(cli: &Cli, command: &AuthCommand, out: &Output) -> Result<(), 
             let client = store_client(cli)?;
             login::run(
                 args.clone(),
-                !cli.non_interactive,
+                interactive(cli),
                 out,
                 prompt::read_prompt,
                 async |input| {
@@ -294,11 +275,11 @@ async fn run_auth(cli: &Cli, command: &AuthCommand, out: &Output) -> Result<(), 
             )
             .await?;
         }
-        AuthCommand::Info(_) => {
+        AuthCommand::Info => {
             let account = account_info(&keychain).await?;
             out.info(json!({ "name": account.name, "email": account.email, "success": true }));
         }
-        AuthCommand::Revoke(_) => {
+        AuthCommand::Revoke => {
             revoke(&keychain).await?;
             out.info(json!({ "success": true }));
         }
@@ -309,21 +290,24 @@ async fn run_auth(cli: &Cli, command: &AuthCommand, out: &Output) -> Result<(), 
 async fn run(cli: &Cli, out: &Output) -> Result<(), BoxError> {
     match &cli.command {
         Command::Auth(command) => run_auth(cli, command, out).await?,
-        Command::Search { args, limit, store } => {
-            let [term] = args.as_slice() else {
-                return Err(format!("accepts 1 arg(s), received {}", args.len()).into());
-            };
+        Command::Search { term, limit, store } => {
             let client = store_client(cli)?;
             let country = country(cli, &client, store).await?;
-            let platform = commerce::parse_platform_filter(&store.platform)?;
+            let platform = commerce::parse_platform_filter(store.platform.as_deref())?;
             let apps = client.search(term, &country, *limit, platform).await?;
             out.info(json!({ "count": apps.len(), "apps": apps }));
         }
         Command::CatalogVersions { app, store } => {
             let client = store_client(cli)?;
             let country = country(cli, &client, store).await?;
-            let platform = commerce::parse_platform_filter(&store.platform)?;
-            let app = client.lookup(&app.query(), &country, platform).await?;
+            let platform = commerce::parse_platform_filter(store.platform.as_deref())?;
+            let app = app.resolve()?;
+            let query = if app.bundle_id.is_empty() {
+                LookupQuery::AppId(app.app_id)
+            } else {
+                LookupQuery::BundleId(app.bundle_id)
+            };
+            let app = client.lookup(&query, &country, platform).await?;
             let versions = client
                 .catalog_version_history(app.id, &country, platform)
                 .await?;
@@ -337,7 +321,14 @@ async fn run(cli: &Cli, out: &Output) -> Result<(), BoxError> {
         Command::Download(args) => {
             let (client, keychain) = (store_client(cli)?, open_keychain(cli).await?);
             let session = client.store_session(&keychain, &EmulatorStoreAmd);
-            commerce::download(args, &session, !cli.non_interactive, out).await?;
+            commerce::download(
+                args,
+                &session,
+                interactive(cli),
+                cli.progress.as_deref(),
+                out,
+            )
+            .await?;
         }
         Command::ListPurchases(args) => {
             let (client, keychain) = (store_client(cli)?, open_keychain(cli).await?);
@@ -364,7 +355,14 @@ async fn run(cli: &Cli, out: &Output) -> Result<(), BoxError> {
         Command::Decrypt(args) => {
             let (client, keychain) = (store_client(cli)?, open_keychain(cli).await?);
             let session = client.store_session(&keychain, &EmulatorStoreAmd);
-            decrypt::run(args, &session, !cli.non_interactive, out).await?;
+            decrypt::run(
+                args,
+                &session,
+                interactive(cli),
+                cli.progress.as_deref(),
+                out,
+            )
+            .await?;
         }
         #[cfg(feature = "decrypt")]
         Command::DecryptBootstrap(args) => {
@@ -374,39 +372,15 @@ async fn run(cli: &Cli, out: &Output) -> Result<(), BoxError> {
                 Ok(account) => account.directory_services_id.parse().ok(),
                 Err(_) => None,
             };
-            bootstrap::run(args, dsid, &state_dir()?, !cli.non_interactive, out).await?;
+            bootstrap::run(args, dsid, &state_dir()?, interactive(cli), out).await?;
         }
     }
     Ok(())
 }
 
-/// Reports a command line clap rejected the way cobra does.
-fn usage_error(error: &clap::Error) -> ExitCode {
-    let argv: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    match cobra::usage(error, &argv, &Cli::command()) {
-        Some(cobra::Usage::Help(help)) => {
-            print!("{help}");
-            ExitCode::SUCCESS
-        }
-        Some(cobra::Usage::Error { message, json }) => {
-            let format = if json { Format::Json } else { Format::Text };
-            let error: BoxError = message.into();
-            Output::new(format, false).error(error.as_ref());
-            ExitCode::FAILURE
-        }
-        None => error.exit(),
-    }
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(error) => return usage_error(&error),
-    };
+    let cli = Cli::parse();
     let out = if matches!(cli.command, Command::Mcp) {
         Output::mcp(cli.verbose)
     } else {
@@ -430,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn keychain_id_is_a_global_flag_that_defaults_to_the_go_entries() {
+    fn keychain_id_is_a_global_flag_that_defaults_to_the_shared_entries() {
         assert_eq!(keychain_id(&cli(&["auth", "info"])).unwrap(), None);
         for args in [
             &["--keychain-id", "work@example.com", "auth", "info"][..],

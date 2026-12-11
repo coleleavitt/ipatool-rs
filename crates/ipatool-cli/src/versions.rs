@@ -14,50 +14,39 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::BoxError;
-use crate::commerce::{AppResult, MISSING_APP, Store, parse_platform_filter};
+use crate::app::{AppArgs, AppRef};
+use crate::commerce::{AppResult, Store, parse_platform_filter};
 use crate::output::Output;
 
 #[derive(Args, Clone)]
 pub struct ListVersionsArgs {
-    /// ID of the target app (required).
-    #[arg(short = 'i', long, default_value_t = 0, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
-    app_id: i64,
-    /// The bundle identifier of the target app (overrides the app ID).
-    #[arg(short, long, default_value = "")]
-    bundle_identifier: String,
+    #[command(flatten)]
+    pub(crate) app: AppArgs,
     /// Platform to list versions for: iphone (iOS), ipad (iPadOS), appletv (tvOS), watchos,
     /// visionos, or macos.
-    #[arg(long, default_value = "")]
-    platform: String,
+    #[arg(long)]
+    pub(crate) platform: Option<String>,
     /// Also fetch the display version and release date of every version (recent versions
     /// come from the public catalog in one request; older versions are cached locally
     /// after the first fetch).
-    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true", default_value = "false", value_parser = crate::cobra::parse_bool)]
-    with_metadata: bool,
+    #[arg(long)]
+    pub(crate) with_metadata: bool,
     /// Number of version metadata requests to run at once (with --with-metadata).
-    #[arg(long, default_value_t = 4, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
-    concurrency: i64,
-    #[command(flatten)]
-    _ignored: crate::cobra::IgnoredArgs,
+    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..))]
+    pub(crate) concurrency: u16,
 }
 
 #[derive(Args, Clone)]
 pub struct GetVersionMetadataArgs {
-    /// ID of the target app (required).
-    #[arg(short = 'i', long, default_value_t = 0, allow_hyphen_values = true, value_parser = crate::cobra::parse_int)]
-    app_id: i64,
-    /// The bundle identifier of the target app (overrides the app ID).
-    #[arg(short, long, default_value = "")]
-    bundle_identifier: String,
-    /// External version identifier of the target app (required).
+    #[command(flatten)]
+    pub(crate) app: AppArgs,
+    /// External version identifier of the version.
     #[arg(long)]
-    external_version_id: Option<String>,
+    pub(crate) external_version_id: String,
     /// Platform to retrieve metadata for: iphone (iOS), ipad (iPadOS), appletv (tvOS),
     /// watchos, visionos, or macos.
-    #[arg(long, default_value = "")]
-    platform: String,
-    #[command(flatten)]
-    _ignored: crate::cobra::IgnoredArgs,
+    #[arg(long)]
+    pub(crate) platform: Option<String>,
 }
 
 /// Go's retry of both commands (with fork fix aee638e): the account is read once; two
@@ -81,20 +70,19 @@ async fn with_login<T>(
 async fn target_app(
     store: &impl Store,
     account: &Account,
-    app_id: i64,
-    bundle_id: &str,
+    target: &AppRef,
     platform: Option<Platform>,
 ) -> AppResult<App> {
-    if bundle_id.is_empty() {
+    if target.bundle_id.is_empty() {
         return Ok(App {
-            id: app_id,
+            id: target.app_id,
             ..App::default()
         });
     }
     store
         .lookup(
             account,
-            &LookupQuery::BundleId(bundle_id.to_owned()),
+            &LookupQuery::BundleId(target.bundle_id.clone()),
             platform,
         )
         .await
@@ -107,23 +95,11 @@ pub(crate) async fn list_versions(
     cache_path: Option<&Path>,
     out: &Output,
 ) -> Result<(), BoxError> {
-    if args.app_id == 0 && args.bundle_identifier.is_empty() {
-        return Err(MISSING_APP.into());
-    }
-    let concurrency = usize::try_from(args.concurrency)
-        .ok()
-        .filter(|&concurrency| concurrency >= 1)
-        .ok_or("concurrency must be at least 1")?;
-    let platform = parse_platform_filter(&args.platform)?;
+    let target = args.app.resolve()?;
+    let concurrency = usize::from(args.concurrency.max(1));
+    let platform = parse_platform_filter(args.platform.as_deref())?;
     let fields = with_login(store, async |account: &Account| {
-        let app = target_app(
-            store,
-            account,
-            args.app_id,
-            &args.bundle_identifier,
-            platform,
-        )
-        .await?;
+        let app = target_app(store, account, &target, platform).await?;
         let listed = store.list_versions(account, &app, platform).await?;
         let mut fields = serde_json::Map::new();
         fields.insert(
@@ -159,23 +135,11 @@ pub(crate) async fn get_version_metadata(
     store: &impl Store,
     out: &Output,
 ) -> Result<(), BoxError> {
-    // Cobra checks required flags before the command runs.
-    let Some(external_version_id) = &args.external_version_id else {
-        return Err(r#"required flag(s) "external-version-id" not set"#.into());
-    };
-    if args.app_id == 0 && args.bundle_identifier.is_empty() {
-        return Err(MISSING_APP.into());
-    }
-    let platform = parse_platform_filter(&args.platform)?;
+    let external_version_id = &args.external_version_id;
+    let target = args.app.resolve()?;
+    let platform = parse_platform_filter(args.platform.as_deref())?;
     let metadata = with_login(store, async |account: &Account| {
-        let app = target_app(
-            store,
-            account,
-            args.app_id,
-            &args.bundle_identifier,
-            platform,
-        )
-        .await?;
+        let app = target_app(store, account, &target, platform).await?;
         store
             .get_version_metadata(account, &app, external_version_id, platform)
             .await

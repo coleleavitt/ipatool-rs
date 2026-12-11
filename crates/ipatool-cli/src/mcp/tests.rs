@@ -269,9 +269,6 @@ async fn with_server(store: &Fake, test: impl AsyncFnOnce(&mut Client)) {
 fn registers_the_mcp_subcommand() {
     let cli = crate::Cli::try_parse_from(["ipatool", "mcp"]).unwrap();
     assert!(matches!(cli.command, crate::Command::Mcp));
-    assert!(crate::interactive(
-        &crate::Cli::try_parse_from(["ipatool", "search", "x"]).unwrap()
-    ));
     assert!(!crate::interactive(&cli));
     assert!(crate::Cli::try_parse_from(["ipatool", "mcp", "unexpected"]).is_err());
 }

@@ -1,5 +1,4 @@
-//! Ports of `cmd/download_test.go`, `cmd/purchase_test.go` and `cmd/purchases_test.go` with a
-//! scripted store.
+//! `download`, `purchase` and `list-purchases` against a scripted store.
 
 #![allow(
     clippy::unused_async_trait_impl,
@@ -14,6 +13,7 @@ use std::collections::VecDeque;
 use ipatool_appstore::Error;
 
 use super::*;
+use crate::app::MISSING_APP;
 use crate::output::Format;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,22 +204,14 @@ fn app(id: i64, bundle: &str) -> App {
     }
 }
 
-fn download_args(
-    app_id: i64,
-    bundle: &str,
-    platform: Option<Platform>,
-    purchase: bool,
-) -> DownloadArgs {
-    DownloadArgs {
-        app_id,
-        bundle_identifier: bundle.to_owned(),
-        output: String::new(),
-        external_version_id: String::new(),
-        platform: platform.map_or_default(|platform| platform.to_string()),
-        purchase,
-        no_parallel: false,
-        progress: None,
-        _ignored: crate::cobra::IgnoredArgs::default(),
+fn request(app_id: i64, bundle: &str, platform: Option<Platform>) -> DownloadRequest {
+    DownloadRequest {
+        app: AppRef {
+            app_id,
+            bundle_id: bundle.to_owned(),
+        },
+        platform,
+        ..DownloadRequest::default()
     }
 }
 
@@ -228,53 +220,34 @@ async fn keeps_parallel_downloads_and_no_progress_by_default_with_json() {
     let fake = Fake::default();
     fake.account("t", "143441");
     fake.output(1);
-    run_download(&fake, &download_args(42, "", None, false))
-        .await
-        .unwrap();
+    run_download(&fake, &request(42, "", None)).await.unwrap();
     assert_eq!(*fake.download_options.borrow(), [(false, false)]);
 }
 
-/// Without `--progress` an interactive session gets Go's bar, even with JSON output.
+/// Without `--progress` an interactive session gets the bar, even with JSON output.
 #[tokio::test]
-async fn keeps_the_go_bar_in_interactive_sessions_by_default() {
+async fn shows_the_bar_in_interactive_sessions_by_default() {
     let fake = Fake::default();
     fake.account("t", "143441");
     fake.output(1);
-    download(&download_args(42, "", None, false), &fake, true, &out())
+    download_run(&request(42, "", None), &fake, true, None, &out())
         .await
         .unwrap();
     assert_eq!(*fake.download_options.borrow(), [(true, false)]);
 }
 
-/// The fork's `--no-parallel` (majd/ipatool#669).
-#[tokio::test]
-async fn no_parallel_turns_off_parallel_ranges() {
-    let fake = Fake::default();
-    fake.account("t", "143441");
-    fake.output(1);
-    let mut args = download_args(42, "", None, false);
-    args.no_parallel = true;
-    run_download(&fake, &args).await.unwrap();
-    assert_eq!(*fake.download_options.borrow(), [(false, true)]);
-}
-
-/// The fork's "rejects an invalid mode": checked before the account is read.
+/// An invalid mode is rejected before the account is read.
 #[tokio::test]
 async fn rejects_an_invalid_progress_mode() {
     let fake = Fake::default();
-    let mut args = download_args(42, "", None, false);
-    args.progress = Some("fancy".to_owned());
-    let error = run_download(&fake, &args).await.unwrap_err();
+    let error = download_run(&request(42, "", None), &fake, false, Some("fancy"), &out())
+        .await
+        .unwrap_err();
     assert_eq!(
         error.to_string(),
         "invalid progress mode 'fancy'; use auto, bar, json, plain, or none"
     );
     assert!(fake.calls().is_empty());
-    // The app check still comes first, as in Go.
-    let error = run_download(&fake, &download_args(0, "", None, false))
-        .await
-        .unwrap_err();
-    assert_eq!(error.to_string(), MISSING_APP);
 }
 
 fn plain_progress() -> (ProgressHandle, crate::progress::tests::Buffer) {
@@ -288,22 +261,16 @@ fn plain_progress() -> (ProgressHandle, crate::progress::tests::Buffer) {
     (progress, out)
 }
 
-/// The fork's "reports phases in plain mode", with the purchase retry.
+/// Phases in plain mode, with the purchase retry.
 #[tokio::test]
 async fn reports_phases_in_plain_mode() {
     let fake = Fake::default();
     fake.account("t", "143441");
     fake.output(1);
     let (progress, lines) = plain_progress();
-    download_with_progress(
-        &download_args(42, "", None, false),
-        None,
-        &fake,
-        Some(progress),
-        &out(),
-    )
-    .await
-    .unwrap();
+    download_with_progress(&request(42, "", None), &fake, Some(progress), &out())
+        .await
+        .unwrap();
     assert_eq!(lines.text(), "resolving\n");
     assert_eq!(*fake.download_options.borrow(), [(true, false)]);
 
@@ -316,20 +283,16 @@ async fn reports_phases_in_plain_mode() {
     fake.purchases.borrow_mut().push_back(Ok(()));
     fake.output(1);
     let (progress, lines) = plain_progress();
-    download_with_progress(
-        &download_args(42, "", None, true),
-        None,
-        &fake,
-        Some(progress),
-        &out(),
-    )
-    .await
-    .unwrap();
+    download_with_progress(&request(42, "", None), &fake, Some(progress), &out())
+        .await
+        .unwrap();
     assert_eq!(lines.text(), "resolving\npurchasing\n");
 }
 
-async fn run_download(fake: &Fake, args: &DownloadArgs) -> Result<(), BoxError> {
-    download(args, fake, false, &out()).await
+async fn run_download(fake: &Fake, request: &DownloadRequest) -> Result<(), BoxError> {
+    download_run(request, fake, false, None, &out())
+        .await
+        .map(|_| ())
 }
 
 #[tokio::test]
@@ -338,12 +301,9 @@ async fn uses_the_app_id_when_the_bundle_is_not_in_the_catalog() {
     fake.account("t", "143441");
     fake.lookups.borrow_mut().push_back(Err(Error::AppNotFound));
     fake.output(1);
-    run_download(
-        &fake,
-        &download_args(42, "com.example.delisted", None, false),
-    )
-    .await
-    .unwrap();
+    run_download(&fake, &request(42, "com.example.delisted", None))
+        .await
+        .unwrap();
     assert!(fake.calls().contains(&Call::Download(
         42,
         "com.example.delisted".to_owned(),
@@ -361,7 +321,7 @@ async fn lets_a_found_bundle_take_precedence() {
         .borrow_mut()
         .push_back(Ok(app(7, "com.example.app")));
     fake.output(1);
-    run_download(&fake, &download_args(42, "com.example.app", None, false))
+    run_download(&fake, &request(42, "com.example.app", None))
         .await
         .unwrap();
     assert!(fake.calls().contains(&Call::Download(
@@ -378,7 +338,7 @@ async fn lets_a_found_bundle_take_precedence() {
         .borrow_mut()
         .push_back(Ok(app(7, "com.example.app")));
     fake.output(1);
-    run_download(&fake, &download_args(0, "com.example.app", None, false))
+    run_download(&fake, &request(0, "com.example.app", None))
         .await
         .unwrap();
     assert!(matches!(fake.calls()[2], Call::Download(7, ..)));
@@ -389,7 +349,7 @@ async fn does_not_look_up_an_explicit_app_id() {
     let fake = Fake::default();
     fake.account("t", "143441");
     fake.output(1);
-    let mut args = download_args(42, "", None, false);
+    let mut args = request(42, "", None);
     args.external_version_id = "123".to_owned();
     run_download(&fake, &args).await.unwrap();
     assert!(
@@ -410,11 +370,7 @@ async fn keeps_lookup_errors() {
         let fake = Fake::default();
         fake.account("t", "143441");
         fake.lookups.borrow_mut().push_back(Err(error));
-        let result = run_download(
-            &fake,
-            &download_args(app_id, "com.example.app", None, false),
-        )
-        .await;
+        let result = run_download(&fake, &request(app_id, "com.example.app", None)).await;
         assert_eq!(result.unwrap_err().to_string(), text);
         assert!(
             !fake
@@ -428,15 +384,19 @@ async fn keeps_lookup_errors() {
 #[tokio::test]
 async fn requires_an_app_before_reading_the_account() {
     let fake = Fake::default();
-    let error = run_download(&fake, &download_args(0, "", None, false))
+    let download_args = DownloadArgs {
+        app: AppArgs::default(),
+        output: None,
+        external_version_id: None,
+        platform: None,
+    };
+    let error = download(&download_args, &fake, false, None, &out())
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), MISSING_APP);
     let purchase_args = PurchaseArgs {
-        app_id: 0,
-        bundle_identifier: String::new(),
-        platform: String::new(),
-        _ignored: crate::cobra::IgnoredArgs::default(),
+        app: AppArgs::default(),
+        platform: None,
     };
     let error = purchase(&purchase_args, &fake, &out()).await.unwrap_err();
     assert_eq!(error.to_string(), MISSING_APP);
@@ -454,7 +414,7 @@ async fn replicates_sinfs_except_for_macos_packages_without_them() {
         let fake = Fake::default();
         fake.account("t", "143441");
         fake.output(sinfs);
-        run_download(&fake, &download_args(42, "", platform, false))
+        run_download(&fake, &request(42, "", platform))
             .await
             .unwrap();
         let did = fake
@@ -467,7 +427,7 @@ async fn replicates_sinfs_except_for_macos_packages_without_them() {
     fake.account("t", "143441");
     fake.output(1);
     *fake.replicate_error.borrow_mut() = Some(Error::Invalid("replicate failed".to_owned()));
-    let error = run_download(&fake, &download_args(42, "", None, false))
+    let error = run_download(&fake, &request(42, "", None))
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), "replicate failed");
@@ -484,7 +444,7 @@ async fn keeps_the_platform_when_the_purchase_retry_downloads() {
             .push_back(Err(Error::LicenseRequired));
         fake.purchases.borrow_mut().push_back(Ok(()));
         fake.output(1);
-        run_download(&fake, &download_args(42, "", platform, true))
+        run_download(&fake, &request(42, "", platform))
             .await
             .unwrap();
         let calls = fake.calls();
@@ -503,22 +463,25 @@ async fn keeps_the_platform_when_the_purchase_retry_downloads() {
 }
 
 #[tokio::test]
-async fn does_not_purchase_without_the_flag() {
+async fn reports_a_refused_purchase() {
     let fake = Fake::default();
     fake.account("t", "143441");
     fake.downloads
         .borrow_mut()
         .push_back(Err(Error::LicenseRequired));
-    let error = run_download(&fake, &download_args(42, "", None, false))
+    fake.purchases.borrow_mut().push_back(Err(Error::Invalid(
+        "purchasing paid apps is not supported".to_owned(),
+    )));
+    let error = run_download(&fake, &request(42, "", None))
         .await
         .unwrap_err();
-    assert_eq!(error.to_string(), "license is required");
-    assert!(
-        !fake
-            .calls()
-            .iter()
-            .any(|call| matches!(call, Call::Purchase(..)))
-    );
+    assert_eq!(error.to_string(), "purchasing paid apps is not supported");
+    let downloads = fake
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, Call::Download(..)))
+        .count();
+    assert_eq!(downloads, 1);
 }
 
 #[tokio::test]
@@ -539,9 +502,7 @@ async fn keeps_the_pending_purchase_after_refreshing_authentication() {
         .push_back(Err(Error::LicenseRequired));
     fake.purchases.borrow_mut().push_back(Ok(()));
     fake.output(1);
-    run_download(&fake, &download_args(42, "", None, true))
-        .await
-        .unwrap();
+    run_download(&fake, &request(42, "", None)).await.unwrap();
     let calls = fake.calls();
     assert_eq!(
         calls,
@@ -594,9 +555,7 @@ async fn logs_in_again_when_the_purchase_finds_an_expired_token() {
         .push_back(Err(Error::PasswordTokenExpired));
     fake.purchases.borrow_mut().push_back(Ok(()));
     fake.output(1);
-    run_download(&fake, &download_args(42, "", None, true))
-        .await
-        .unwrap();
+    run_download(&fake, &request(42, "", None)).await.unwrap();
     let download = |token: &str| {
         Call::Download(
             42,
@@ -631,7 +590,7 @@ async fn stops_after_three_attempts() {
             .borrow_mut()
             .push_back(Err(Error::PasswordTokenExpired));
     }
-    let error = run_download(&fake, &download_args(42, "", None, false))
+    let error = run_download(&fake, &request(42, "", None))
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), "password token is expired");
@@ -655,9 +614,7 @@ async fn downloads_with_the_storefront_saved_by_the_purchase() {
         .borrow_mut()
         .push_back(Err(Error::LicenseAlreadyExists));
     fake.output(1);
-    run_download(&fake, &download_args(42, "", None, true))
-        .await
-        .unwrap();
+    run_download(&fake, &request(42, "", None)).await.unwrap();
     assert!(fake.calls().contains(&Call::Download(
         42,
         String::new(),
@@ -670,7 +627,7 @@ async fn downloads_with_the_storefront_saved_by_the_purchase() {
 #[tokio::test]
 async fn returns_an_account_read_error_before_downloading() {
     let fake = Fake::default();
-    let error = run_download(&fake, &download_args(42, "", None, false))
+    let error = run_download(&fake, &request(42, "", None))
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), "no account");
@@ -679,10 +636,8 @@ async fn returns_an_account_read_error_before_downloading() {
 
 fn purchase_args(app_id: i64, bundle: &str, platform: Option<Platform>) -> PurchaseArgs {
     PurchaseArgs {
-        app_id,
-        bundle_identifier: bundle.to_owned(),
-        platform: platform.map_or_default(|platform| platform.to_string()),
-        _ignored: crate::cobra::IgnoredArgs::default(),
+        app: AppArgs::new(app_id, bundle),
+        platform: platform.map(|platform| platform.to_string()),
     }
 }
 
@@ -820,7 +775,7 @@ fn list_args(page: i64, max_results: i64, platform: &str) -> ListPurchasesArgs {
     ListPurchasesArgs {
         max_results,
         page,
-        platform: platform.to_owned(),
+        platform: Some(platform.to_owned()).filter(|platform| !platform.is_empty()),
     }
 }
 
@@ -924,7 +879,7 @@ async fn list_purchases_logs_in_again_once_after_an_expired_token() {
 }
 
 #[test]
-fn list_purchases_uses_the_go_flags_and_is_registered_on_the_root_command() {
+fn parses_the_flags() {
     use clap::Parser;
 
     let crate::Cli { command, .. } =
@@ -932,17 +887,14 @@ fn list_purchases_uses_the_go_flags_and_is_registered_on_the_root_command() {
     let crate::Command::ListPurchases(args) = command else {
         panic!("list-purchases parses");
     };
-    assert_eq!(
-        (args.page, args.max_results, args.platform.as_str()),
-        (1, 10, "")
-    );
+    assert_eq!((args.page, args.max_results, args.platform), (1, 10, None));
     let crate::Cli { command, .. } = crate::Cli::try_parse_from([
         "ipatool",
         "list-purchases",
         "-p",
         "2",
         "-l",
-        "-1",
+        "5",
         "--platform",
         "macos",
     ])
@@ -951,51 +903,53 @@ fn list_purchases_uses_the_go_flags_and_is_registered_on_the_root_command() {
         panic!("list-purchases parses");
     };
     assert_eq!(
-        (args.page, args.max_results, args.platform.as_str()),
-        (2, -1, "macos")
+        (args.page, args.max_results, args.platform.as_deref()),
+        (2, 5, Some("macos"))
     );
-}
 
-#[test]
-fn exposes_the_go_flags() {
-    use clap::{CommandFactory, Parser};
-
-    #[derive(Parser)]
-    struct Wrapper {
-        #[command(flatten)]
-        download: DownloadArgs,
+    // `--progress` is global, so it may come before the subcommand.
+    for argv in [
+        &[
+            "ipatool",
+            "--progress",
+            "none",
+            "download",
+            "com.example.app",
+        ][..],
+        &[
+            "ipatool",
+            "download",
+            "-b",
+            "com.example.app",
+            "--progress",
+            "none",
+        ],
+    ] {
+        let cli = crate::Cli::try_parse_from(argv).unwrap();
+        assert_eq!(cli.progress.as_deref(), Some("none"), "{argv:?}");
+        let crate::Command::Download(args) = cli.command else {
+            panic!("download parses");
+        };
+        assert_eq!(args.app.resolve().unwrap().bundle_id, "com.example.app");
     }
-    let parsed = Wrapper::try_parse_from([
-        "x",
-        "-i",
+    let crate::Cli { command, .. } = crate::Cli::try_parse_from([
+        "ipatool",
+        "download",
         "42",
-        "-b",
-        "com.example.app",
         "-o",
         "/tmp/out",
         "--external-version-id",
         "9",
         "--platform",
         "macos",
-        "--purchase",
     ])
     .unwrap();
-    assert_eq!(parsed.download.app_id, 42);
-    assert_eq!(parsed.download.bundle_identifier, "com.example.app");
-    assert_eq!(parsed.download.output, "/tmp/out");
-    assert_eq!(parsed.download.external_version_id, "9");
-    assert_eq!(parsed.download.platform, "macos");
-    assert!(parsed.download.purchase);
-    let help = Wrapper::command().render_long_help().to_string();
-    assert!(help.contains("macos"));
-
-    #[derive(Parser)]
-    struct PurchaseWrapper {
-        #[command(flatten)]
-        purchase: PurchaseArgs,
-    }
-    for flag in ["--app-id", "-i"] {
-        let parsed = PurchaseWrapper::try_parse_from(["x", flag, "42"]).unwrap();
-        assert_eq!(parsed.purchase.app_id, 42);
-    }
+    let crate::Command::Download(args) = command else {
+        panic!("download parses");
+    };
+    let request = args.request().unwrap();
+    assert_eq!(request.app.app_id, 42);
+    assert_eq!(request.output, "/tmp/out");
+    assert_eq!(request.external_version_id, "9");
+    assert_eq!(request.platform, Some(Platform::MacOs));
 }

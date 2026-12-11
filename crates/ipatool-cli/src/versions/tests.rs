@@ -1,5 +1,5 @@
-//! Ports of `cmd/list_versions_test.go` and `cmd/get_version_metadata_test.go`, with the
-//! fork's `--with-metadata` cases.
+//! `list-versions` and `get-version-metadata` against a scripted store, with the
+//! `--with-metadata` cases.
 
 #![allow(clippy::unused_async_trait_impl, reason = "test fixtures")]
 
@@ -15,6 +15,7 @@ use ipatool_appstore::{
 use time::macros::datetime;
 
 use super::*;
+use crate::app::MISSING_APP;
 use crate::output::Format;
 
 #[derive(Default)]
@@ -282,16 +283,9 @@ async fn rejects_unknown_as_a_platform_before_reading_the_account() {
     }
 }
 
-#[tokio::test]
-async fn checks_the_required_flag_before_the_app() {
-    // Cobra validates required flags before `RunE` checks the app.
-    let error = execute(&Fake::default(), &["get-version-metadata"], None)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        r#"required flag(s) "external-version-id" not set"#
-    );
+#[test]
+fn requires_the_external_version_id() {
+    assert!(parse(&["get-version-metadata", "-i", "42"]).is_err());
 }
 
 #[tokio::test]
@@ -308,14 +302,7 @@ async fn requires_an_app_and_a_positive_concurrency() {
     .unwrap_err();
     assert_eq!(error.to_string(), MISSING_APP);
     for concurrency in ["0", "-1"] {
-        let error = execute(
-            &fake,
-            &["list-versions", "-i", "42", "--concurrency", concurrency],
-            None,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.to_string(), "concurrency must be at least 1");
+        assert!(parse(&["list-versions", "-i", "42", "--concurrency", concurrency]).is_err());
     }
     assert!(fake.listed.borrow().is_empty());
 }

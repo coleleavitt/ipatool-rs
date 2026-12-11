@@ -11,17 +11,15 @@ const LOGIN_ATTEMPTS: usize = 3;
 
 #[derive(clap::Args, Clone, Debug, Default)]
 pub struct LoginArgs {
-    /// Apple ID email address or phone number (required)
+    /// Apple ID email address or phone number (asked for when not given).
     #[arg(short, long, default_value = "", hide_default_value = true)]
     pub email: String,
-    /// password for the Apple ID (required)
+    /// Password for the Apple ID (asked for when not given).
     #[arg(short, long, default_value = "", hide_default_value = true)]
     pub password: String,
-    /// 2FA code for the Apple ID
+    /// 2FA code for the Apple ID.
     #[arg(long, default_value = "", hide_default_value = true)]
     pub auth_code: String,
-    #[command(flatten)]
-    pub _ignored: crate::cobra::IgnoredArgs,
 }
 
 /// Runs the login command. `prompt` is Go's `readPrompt` (text, masked); `login` is
@@ -124,7 +122,6 @@ mod tests {
             email: email.to_owned(),
             password: password.to_owned(),
             auth_code: String::new(),
-            ..LoginArgs::default()
         }
     }
 
