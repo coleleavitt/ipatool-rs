@@ -128,6 +128,7 @@ fn collect_versions(value: &Value, app: &App, versions: &mut Vec<String>) {
                 collect_versions(child, app, versions);
             }
         }
+        // Scalars hold no purchase configuration.
         _ => {}
     }
 }

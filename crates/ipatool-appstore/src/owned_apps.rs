@@ -543,6 +543,7 @@ fn parse_owned_app(data: &[u8]) -> std::result::Result<App, String> {
                 app.purchase_date =
                     OffsetDateTime::from_unix_timestamp(i64::from(be_u32(payload))).ok();
             }
+            // Go reads only these tags; the item carries many more.
             _ => {}
         }
         Ok(())
@@ -565,6 +566,7 @@ fn parse_owned_app(data: &[u8]) -> std::result::Result<App, String> {
                 }
             }
         }
+        // Other media kinds have no supported-products mask; they stay Unknown below.
         _ => {}
     }
     if app.platforms.is_empty() {

@@ -116,6 +116,7 @@ fn extra_modified(mut extra: &[u8]) -> Option<OffsetDateTime> {
             EXT_TIME_EXTRA_ID if field.len() >= 5 && field[0] & 1 != 0 => {
                 modified = unix_time(u32_at(field, 1));
             }
+            // Other extra fields carry no modification time, as in archive/zip.
             _ => {}
         }
     }
