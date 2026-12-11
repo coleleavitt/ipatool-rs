@@ -198,19 +198,6 @@ impl ondevice::Log for OutputLog<'_> {
     }
 }
 
-/// How `decrypt --on-device` runs: the app is uninstalled afterwards when this run
-/// installed it, the device's family is added when the app does not support it (the output
-/// is built from the unpatched source), and the decrypted IPA is verified.
-fn options(verbose: bool) -> ondevice::Options {
-    ondevice::Options {
-        verbose,
-        skip_app_extensions: false,
-        patch_device_type: true,
-        uninstall: ondevice::Uninstall::IfInstalled,
-        verify: ondevice::Verify::Basic,
-    }
-}
-
 /// Decrypts `input` on the device into `output`.
 pub async fn decrypt_on_device(
     device: &DeviceConfig,
@@ -229,7 +216,9 @@ pub async fn decrypt_on_device(
         input,
         &bundle_id,
         output,
-        options(out.is_verbose()),
+        ondevice::Options {
+            verbose: out.is_verbose(),
+        },
         &OutputLog(out),
     )
     .await;

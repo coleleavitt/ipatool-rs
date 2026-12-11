@@ -134,7 +134,7 @@ fn excluded_entries_match_the_device_packager() {
         "Payload/A.app/Watch/W.app/W",
         "Payload/A.app/WatchKitSupport2/WK",
     ] {
-        assert!(is_excluded_ipa_entry(name, false), "{name}");
+        assert!(is_excluded_ipa_entry(name), "{name}");
     }
     for name in [
         "Payload/",
@@ -144,13 +144,8 @@ fn excluded_entries_match_the_device_packager() {
         "Payload/SC_Info/x",
         "META-INF/x",
     ] {
-        assert!(!is_excluded_ipa_entry(name, false), "{name}");
+        assert!(!is_excluded_ipa_entry(name), "{name}");
     }
-    assert!(!is_excluded_ipa_entry("Payload/A.app/Watch/W.app/W", true));
-    assert!(is_excluded_ipa_entry(
-        "Payload/A.app/Watch/W.app/SC_Info/W.sinf",
-        true
-    ));
 }
 
 #[test]
@@ -168,31 +163,19 @@ fn rejects_bad_credentials_and_existing_output() {
         standard: vec![0; 15],
         arcade: None,
     };
-    let err = decrypt_ipa(
-        Path::new("missing.ipa"),
-        &output,
-        &short,
-        Options::default(),
-    )
-    .unwrap_err();
+    let err = decrypt_ipa(Path::new("missing.ipa"), &output, &short).unwrap_err();
     assert_eq!(err.to_string(), "credential must contain exactly 16 bytes");
     let bad_arcade = Credentials {
         standard: vec![0; 16],
         arcade: Some(vec![0; 17]),
     };
-    let err = decrypt_ipa(
-        Path::new("missing.ipa"),
-        &output,
-        &bad_arcade,
-        Options::default(),
-    )
-    .unwrap_err();
+    let err = decrypt_ipa(Path::new("missing.ipa"), &output, &bad_arcade).unwrap_err();
     assert_eq!(err.to_string(), "credential must contain exactly 16 bytes");
     fs::write(&output, b"x").expect("write");
     let ok = Credentials {
         standard: vec![0; 16],
         arcade: None,
     };
-    let err = decrypt_ipa(Path::new("missing.ipa"), &output, &ok, Options::default()).unwrap_err();
+    let err = decrypt_ipa(Path::new("missing.ipa"), &output, &ok).unwrap_err();
     assert!(matches!(err, Error::OutputExists(_)), "{err}");
 }

@@ -7,7 +7,6 @@
 pub mod device;
 pub mod events;
 pub mod ipa;
-mod macho;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -40,55 +39,11 @@ pub enum Error {
 /// Result alias for on-device decryption.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Whether the app is removed from the device afterwards.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Uninstall {
-    /// When this run installed it (`decideUninstall`).
-    #[default]
-    IfInstalled,
-    /// Always (`--force-uninstall`).
-    Always,
-    /// Never (`--no-uninstall`).
-    Never,
-}
-
-impl Uninstall {
-    /// `decideUninstall`.
-    #[must_use]
-    pub fn decide(self, installed_by_us: bool) -> bool {
-        match self {
-            Self::Always => true,
-            Self::Never => false,
-            Self::IfInstalled => installed_by_us,
-        }
-    }
-}
-
-/// How the output is verified.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Verify {
-    /// Not at all (`--no-verify`).
-    Off,
-    /// `cryptid` and zero fill.
-    #[default]
-    Basic,
-    /// Also byte-compared with the source (`--extra-verify`).
-    Source,
-}
-
 /// Options of an on-device decryption.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
     /// Pass `-v` to the helper.
     pub verbose: bool,
-    /// Leave app extensions encrypted (`--skip-appex`).
-    pub skip_app_extensions: bool,
-    /// Add the device's family to `UIDeviceFamily` when the app lacks it.
-    pub patch_device_type: bool,
-    /// Whether to uninstall afterwards.
-    pub uninstall: Uninstall,
-    /// How to verify the output.
-    pub verify: Verify,
 }
 
 /// Receives progress lines.
@@ -116,29 +71,13 @@ pub struct Summary {
     pub progress: String,
 }
 
-/// Whether an offline decryption failure is one the device may handle (ipadecrypt
-/// `attemptOfflineDecrypt`): a missing Arcade credential, an output whose only problem is
-/// binaries left encrypted, or any decryption failure except a credential of another
-/// account. Filesystem failures and an existing output are not.
-#[must_use]
-pub fn offline_failure_needs_device(error: &crate::Error) -> bool {
-    match error {
-        crate::Error::NoArcadeCredential => true,
-        crate::Error::Verify(verification) => {
-            !verification.still_encrypted.is_empty() && verification.all_zero_crypt.is_empty()
-        }
-        crate::Error::Format(_) | crate::Error::Binary { .. } => {
-            !error.to_string().contains("does not decode this SINF")
-        }
-        crate::Error::Io { .. } | crate::Error::OutputExists(_) => false,
-    }
-}
-
 /// Decrypts `source` (the encrypted IPA of `bundle_id`) on the device into `output`
-/// (`runDeviceDecrypt`). The output is removed on failure.
+/// (`runDeviceDecrypt`). The source is patched for the device when it needs that (a
+/// lower `MinimumOSVersion`, the device's family added to `UIDeviceFamily`); an app this
+/// run installed is uninstalled afterwards. The output is removed on failure.
 ///
 /// # Errors
-/// If any step fails; the app is still uninstalled when that was decided.
+/// If any step fails; an app this run installed is still uninstalled.
 pub async fn decrypt(
     remote: &Remote,
     source: &Path,
@@ -174,7 +113,7 @@ pub async fn decrypt(
         .into_temp_path();
     let upload = if blocking({
         let (source, patched, probe) = (source.to_path_buf(), patched.to_path_buf(), probe.clone());
-        move || patch_source(&source, &patched, &probe, options)
+        move || patch_source(&source, &patched, &probe)
     })
     .await?
     .inspect(|messages| messages.iter().for_each(|message| log.step(message)))
@@ -203,7 +142,6 @@ pub async fn decrypt(
     .await;
     let _ = remote.remove(&staging).await;
     let (bundle_path, installed_by_us) = result?;
-    let uninstall = options.uninstall.decide(installed_by_us);
 
     let decrypted = decrypt_installed(
         remote,
@@ -217,7 +155,8 @@ pub async fn decrypt(
     )
     .await;
     let mut uninstalled = false;
-    if uninstall {
+    // An app that was installed before this run stays (ipadecrypt `decideUninstall`).
+    if installed_by_us {
         match device::uninstall(remote, &bundle_path).await {
             Ok(()) => {
                 uninstalled = true;
@@ -252,15 +191,8 @@ fn patch_source(
     source: &Path,
     patched: &Path,
     probe: &device::Probe,
-    options: Options,
 ) -> Result<Option<Vec<String>>> {
-    let patch = ipa::patch_for_install(
-        source,
-        patched,
-        &probe.ios_version,
-        probe.device_family,
-        options.patch_device_type,
-    )?;
+    let patch = ipa::patch_for_install(source, patched, &probe.ios_version, probe.device_family)?;
     if !patch.changed() {
         return Ok(None);
     }
@@ -340,7 +272,6 @@ async fn decrypt_installed(
         bundle_id,
         bundle_path,
         options.verbose,
-        options.skip_app_extensions,
         &mut |event| {
             let update = progress.handle(&event);
             if !update.note.is_empty() {
@@ -355,17 +286,12 @@ async fn decrypt_installed(
     let images = records.len();
     let (source, output_path) = (source.to_path_buf(), output.to_path_buf());
     blocking(move || {
-        // The device cannot decrypt Watch binaries; they never run on the phone.
-        ipa::assemble(&source, &output_path, &records, false)?;
-        let checked = match options.verify {
-            Verify::Off => Ok(()),
-            Verify::Basic => verify_output(&output_path, None, options.skip_app_extensions),
-            Verify::Source => {
-                verify_output(&output_path, Some(&source), options.skip_app_extensions)
-            }
-        };
+        ipa::assemble(&source, &output_path, &records)?;
+        let checked = verify_output(&output_path);
         if checked.is_err() {
-            let _ = std::fs::remove_file(&output_path);
+            // Best effort: the verification error is what the caller needs to see, and a
+            // leftover file is harmless next to it.
+            std::fs::remove_file(&output_path).ok();
         }
         checked
     })
@@ -373,32 +299,23 @@ async fn decrypt_installed(
     Ok((images, progress.summary()))
 }
 
-fn verify_output(output: &Path, source: Option<&Path>, skip_app_extensions: bool) -> Result<()> {
-    let result = ipa::verify(output, source, skip_app_extensions)?;
+/// Fails with every Mach-O of `output` left encrypted or zero-filled.
+fn verify_output(output: &Path) -> Result<()> {
+    let result = ipa::verify(output)?;
     if result.ok() {
         return Ok(());
     }
-    let mut problems: Vec<String> = Vec::new();
-    problems.extend(
-        result
-            .verification
-            .still_encrypted
-            .iter()
-            .map(|name| format!("{name} still encrypted (cryptid != 0)")),
-    );
-    problems.extend(
-        result
-            .verification
-            .all_zero_crypt
-            .iter()
-            .map(|name| format!("{name} crypt region all zeros")),
-    );
-    problems.extend(
-        result
-            .mismatches
-            .iter()
-            .map(|mismatch| format!("{} {}", mismatch.name, mismatch.reason)),
-    );
+    let problems: Vec<String> = result
+        .still_encrypted
+        .iter()
+        .map(|name| format!("{name} still encrypted (cryptid != 0)"))
+        .chain(
+            result
+                .all_zero_crypt
+                .iter()
+                .map(|name| format!("{name} crypt region all zeros")),
+        )
+        .collect();
     Err(Error::Verify(problems.join("; ")))
 }
 

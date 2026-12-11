@@ -16,7 +16,7 @@ use aes::Aes128;
 use aes::cipher::block_padding::NoPadding;
 use aes::cipher::{BlockModeEncrypt, KeyIvInit};
 use ipatool_decrypt::credmint::{self, Kind};
-use ipatool_decrypt::ondevice::{self, Log, Options, Uninstall, Verify};
+use ipatool_decrypt::ondevice::{self, Log, Options};
 use ipatool_decrypt::ssh::{self, DeviceConfig, Remote, Secret, Secrets};
 use md5::{Digest as _, Md5};
 use sha2::Sha256;
@@ -164,7 +164,7 @@ fn arcade_block(credential: [u8; 16], mask: [u8; 16], offset: usize, base: u8) -
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
+        write!(out, "{byte:02x}").expect("writing to a String");
         out
     })
 }
@@ -433,16 +433,12 @@ async fn mints_and_decrypts_on_a_fake_device() {
     )
     .unwrap();
     let output = work.path().join("dec.decrypted.ipa");
-    let options = Options {
-        verify: Verify::Source,
-        ..Options::default()
-    };
     let summary = ondevice::decrypt(
         &remote,
         &source,
         "com.example.dec",
         &output,
-        options,
+        Options::default(),
         &Quiet,
     )
     .await
@@ -516,22 +512,33 @@ async fn mints_and_decrypts_on_a_fake_device() {
         .unwrap_err();
     assert!(matches!(error, credmint::Error::NoArcadeApp), "{error}");
 
-    // The fallback as mobile, keeping the app installed.
-    let kept = work.path().join("kept.ipa");
-    let options = Options {
-        uninstall: Uninstall::Never,
-        ..Options::default()
-    };
-    let summary = ondevice::decrypt(&remote, &source, "com.example.dec", &kept, options, &Quiet)
-        .await
-        .unwrap();
-    assert!(summary.installed && !summary.uninstalled);
-    // The same build is not installed again.
+    // The fallback as mobile.
+    let options = Options::default();
+    let mobile_output = work.path().join("mobile.ipa");
+    let summary = ondevice::decrypt(
+        &remote,
+        &source,
+        "com.example.dec",
+        &mobile_output,
+        options,
+        &Quiet,
+    )
+    .await
+    .unwrap();
+    assert!(summary.installed && summary.uninstalled);
+    // The same build installed before the run is used as is and stays installed.
+    device.install("3-DEC", "Dec", "com.example.dec", b"license");
+    let installed = device
+        .root()
+        .join("var/containers/Bundle/Application/3-DEC/Dec.app");
+    std::fs::create_dir_all(installed.join("Frameworks/F.framework")).unwrap();
+    std::fs::write(installed.join("Frameworks/F.framework/F"), &framework).unwrap();
     let again = work.path().join("again.ipa");
     let summary = ondevice::decrypt(&remote, &source, "com.example.dec", &again, options, &Quiet)
         .await
         .unwrap();
-    assert!(!summary.installed);
+    assert!(!summary.installed && !summary.uninstalled);
+    assert!(installed.exists());
     assert_eq!(
         std::fs::read_to_string(device.state("appinst.log"))
             .unwrap()

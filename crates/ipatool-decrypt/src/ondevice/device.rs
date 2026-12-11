@@ -54,6 +54,7 @@ pub(crate) fn classify_jailbreak(signature: &str) -> &'static str {
         match token.split_once('=') {
             Some(("link", value)) => link = value.to_lowercase(),
             Some(("vjb", value)) => var_jb = value,
+            // The probe prints other tokens too; only these two classify the jailbreak.
             _ => {}
         }
     }
@@ -410,18 +411,12 @@ pub async fn run_helper(
     bundle_id: &str,
     bundle_path: &str,
     verbose: bool,
-    skip_app_extensions: bool,
     on_event: &mut (dyn FnMut(Event) + Send),
 ) -> Result<std::collections::BTreeMap<String, Vec<u8>>> {
     let command = format!(
-        "{} {}decrypt --execs-only {}{} {}",
+        "{} {}decrypt --execs-only {} {}",
         shell_quote(helper),
         if verbose { "-v " } else { "" },
-        if skip_app_extensions {
-            "--skip-appex "
-        } else {
-            ""
-        },
         shell_quote(bundle_id),
         shell_quote(bundle_path)
     );

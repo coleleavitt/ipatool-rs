@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use ipatool_appstore::IpaReader;
 use ipatool_decrypt::{
-    Credentials, Error, Options, arm_encryption_info, decrypt_binary, decrypt_ipa, derive_work16,
+    Credentials, Error, arm_encryption_info, decrypt_binary, decrypt_ipa, derive_work16,
 };
 use sha2::{Digest, Sha256};
 
@@ -135,6 +135,13 @@ fn ipadecrypt_ipas() {
     let dir = tempfile::tempdir().expect("temp dir");
     for run in value["runs"].as_array().expect("runs") {
         let name = run["name"].as_str().expect("name");
+        // The decryptor always decrypts app extensions and drops the Watch app; the runs
+        // recorded with other settings have nothing to check.
+        if run["skip_appex"].as_bool().expect("skip_appex")
+            || run["keep_watch"].as_bool().expect("keep_watch")
+        {
+            continue;
+        }
         let credentials = Credentials {
             standard: standard.clone(),
             arcade: run["arcade"]
@@ -142,16 +149,11 @@ fn ipadecrypt_ipas() {
                 .expect("arcade")
                 .then(|| arcade.clone()),
         };
-        let options = Options {
-            skip_appex: run["skip_appex"].as_bool().expect("skip_appex"),
-            keep_watch: run["keep_watch"].as_bool().expect("keep_watch"),
-        };
         let output = dir.path().join(format!("{name}.ipa"));
         let result = decrypt_ipa(
             &fixture(run["input"].as_str().expect("input")),
             &output,
             &credentials,
-            options,
         );
         if let Some(error) = run["error"].as_str() {
             assert_eq!(result.expect_err(name).to_string(), error, "{name}");

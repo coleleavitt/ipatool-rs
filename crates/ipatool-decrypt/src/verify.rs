@@ -58,12 +58,11 @@ fn is_macho(data: &[u8]) -> bool {
 }
 
 /// `verify.go`'s `Verify` over the output's members, given as `(name, contents)` in
-/// archive order. With `skip_appex`, `.appex` members are ignored: they were left
-/// encrypted on purpose.
+/// archive order.
 ///
 /// # Errors
 /// If a member cannot be read.
-pub fn verify_members<I>(members: I, skip_appex: bool) -> Result<Verification>
+pub fn verify_members<I>(members: I) -> Result<Verification>
 where
     I: IntoIterator<Item = Result<(String, Vec<u8>)>>,
 {
@@ -71,9 +70,6 @@ where
     for member in members {
         let (name, data) = member?;
         if !name.starts_with("Payload/") || name.ends_with('/') {
-            continue;
-        }
-        if skip_appex && name.contains(".appex/") {
             continue;
         }
         if !is_macho(&data) {
@@ -303,37 +299,33 @@ mod tests {
         out
     }
 
-    fn run(members: Vec<(&str, Vec<u8>)>, skip_appex: bool) -> Verification {
+    fn run(members: Vec<(&str, Vec<u8>)>) -> Verification {
         verify_members(
             members
                 .into_iter()
                 .map(|(name, data)| Ok((name.to_owned(), data))),
-            skip_appex,
         )
         .expect("verifies")
     }
 
     #[test]
     fn flags_encrypted_and_zero_filled_binaries() {
-        let result = run(
-            vec![
-                ("Payload/A.app/A", thin(MAGIC_64_LE, 0, 0xAA, false)),
-                ("Payload/A.app/B", thin(MAGIC_64_LE, 1, 0xAA, false)),
-                ("Payload/A.app/C", thin(MAGIC_LE, 0, 0, false)),
-                (
-                    "Payload/A.app/D",
-                    fat(&[
-                        thin(MAGIC_64_LE, 0, 1, false),
-                        thin(MAGIC_64_LE, 1, 1, false),
-                    ]),
-                ),
-                ("Payload/A.app/E", thin(MAGIC_64_LE, 1, 0xAA, true)),
-                ("Payload/A.app/F", b"\xcf\xfa\xed\xfe".to_vec()),
-                ("Payload/A.app/Info.plist", b"<plist/>".to_vec()),
-                ("Other/X", thin(MAGIC_64_LE, 1, 0xAA, false)),
-            ],
-            false,
-        );
+        let result = run(vec![
+            ("Payload/A.app/A", thin(MAGIC_64_LE, 0, 0xAA, false)),
+            ("Payload/A.app/B", thin(MAGIC_64_LE, 1, 0xAA, false)),
+            ("Payload/A.app/C", thin(MAGIC_LE, 0, 0, false)),
+            (
+                "Payload/A.app/D",
+                fat(&[
+                    thin(MAGIC_64_LE, 0, 1, false),
+                    thin(MAGIC_64_LE, 1, 1, false),
+                ]),
+            ),
+            ("Payload/A.app/E", thin(MAGIC_64_LE, 1, 0xAA, true)),
+            ("Payload/A.app/F", b"\xcf\xfa\xed\xfe".to_vec()),
+            ("Payload/A.app/Info.plist", b"<plist/>".to_vec()),
+            ("Other/X", thin(MAGIC_64_LE, 1, 0xAA, false)),
+        ]);
         assert_eq!(
             result,
             Verification {
@@ -348,22 +340,6 @@ mod tests {
             }
         );
         assert!(!result.ok());
-    }
-
-    #[test]
-    fn skip_appex_ignores_extensions() {
-        let members = || {
-            vec![
-                ("Payload/A.app/A", thin(MAGIC_64_LE, 0, 0xAA, false)),
-                (
-                    "Payload/A.app/PlugIns/E.appex/E",
-                    thin(MAGIC_64_LE, 1, 0xAA, false),
-                ),
-            ]
-        };
-        assert!(run(members(), true).ok());
-        assert_eq!(run(members(), true).scanned, 1);
-        assert!(!run(members(), false).ok());
     }
 
     #[test]

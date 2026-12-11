@@ -26,15 +26,6 @@ pub struct Credentials {
     pub arcade: Option<Vec<u8>>,
 }
 
-/// Which parts of the app to decrypt and keep.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Options {
-    /// Leave `.appex` binaries out of the plan; they stay encrypted in the output.
-    pub skip_appex: bool,
-    /// Keep and decrypt the Watch app instead of dropping it from the output.
-    pub keep_watch: bool,
-}
-
 /// What one decryption run produced.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {
@@ -176,9 +167,10 @@ fn enclosing_app_sinf(names: &HashSet<String>, bundle: &str) -> Option<String> {
 }
 
 /// `assemble.go`'s `isExcludedIPAEntry`: the members the on-device packager leaves out
-/// (`SC_Info`, `Watch`/`WatchKitSupport2` unless `keep_watch`, dSYMs, `BCSymbolMaps`,
-/// `Symbols`, `META-INF`, `iTunesMetadata.plist`, `iTunesArtwork`).
-fn is_excluded_ipa_entry(name: &str, keep_watch: bool) -> bool {
+/// (`SC_Info`, `Watch`/`WatchKitSupport2`, dSYMs, `BCSymbolMaps`, `Symbols`, `META-INF`,
+/// `iTunesMetadata.plist`, `iTunesArtwork`). The on-device path assembles its output
+/// with the same rule.
+pub(crate) fn is_excluded_ipa_entry(name: &str) -> bool {
     let name = name.strip_suffix('/').unwrap_or(name);
     if matches!(
         name,
@@ -190,8 +182,7 @@ fn is_excluded_ipa_entry(name: &str, keep_watch: bool) -> bool {
     }
     // Segments inside Payload/<app>.app/.
     name.split('/').skip(2).any(|segment| match segment {
-        "Watch" | "WatchKitSupport2" => !keep_watch,
-        "SC_Info" | "BCSymbolMaps" | "Symbols" => true,
+        "Watch" | "WatchKitSupport2" | "SC_Info" | "BCSymbolMaps" | "Symbols" => true,
         _ => segment.ends_with(".dSYM"),
     })
 }
@@ -216,16 +207,12 @@ fn decrypt_plan(
     reader: &IpaReader,
     names: &HashSet<String>,
     credentials: &Credentials,
-    options: Options,
 ) -> Result<(BTreeMap<String, Vec<u8>>, usize)> {
     let mut replacements = BTreeMap::new();
     let mut total_pages = 0;
     for entry in plan_entries(names)? {
-        if options.skip_appex && entry.binary_path.contains(".appex/") {
-            continue;
-        }
-        // The output drops Watch apps unless keep_watch.
-        if !options.keep_watch && entry.binary_path.contains("/Watch/") {
+        // The output drops Watch apps, so they are not worth decrypting.
+        if entry.binary_path.contains("/Watch/") {
             continue;
         }
         let source = read_member(reader, &entry.binary_path)?;
@@ -271,8 +258,8 @@ fn decrypt_plan(
 /// Decrypts the IPA at `input` with the account's `credentials` and writes the result to
 /// `output`, which must not already exist (`ipa.go`'s `Decrypt` plus the verification
 /// pass of ipadecrypt's offline path). Fat binaries come out thinned to one slice;
-/// `SC_Info`, `iTunesMetadata` and the other members the device packager excludes are
-/// dropped. The output is verified before it is moved into place: a binary left with
+/// `SC_Info`, the Watch app, `iTunesMetadata` and the other members the device packager
+/// excludes are dropped. The output is verified before it is moved into place: a binary left with
 /// `cryptid` != 0 or a zero-filled encrypted region fails with [`Error::Verify`] and no
 /// output is written.
 ///
@@ -280,12 +267,7 @@ fn decrypt_plan(
 /// If a credential is not 16 bytes, the output exists, the IPA has no decryptable binary,
 /// an Arcade license has no Arcade credential, a record is malformed, or the output fails
 /// verification.
-pub fn decrypt_ipa(
-    input: &Path,
-    output: &Path,
-    credentials: &Credentials,
-    options: Options,
-) -> Result<Summary> {
+pub fn decrypt_ipa(input: &Path, output: &Path, credentials: &Credentials) -> Result<Summary> {
     if credentials.standard.len() != CREDENTIAL_SIZE
         || credentials
             .arcade
@@ -308,14 +290,14 @@ pub fn decrypt_ipa(
             )));
         }
     }
-    let (replacements, pages) = decrypt_plan(&reader, &names, credentials, options)?;
+    let (replacements, pages) = decrypt_plan(&reader, &names, credentials)?;
     let binaries = replacements.len();
 
     if let Some(parent) = output.parent().filter(|path| !path.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|error| Error::io("failed to create output directory", error))?;
     }
-    let verified = write_output(&reader, output, &replacements, options)?;
+    let verified = write_output(&reader, output, &replacements)?;
     Ok(Summary {
         output: output.to_path_buf(),
         binaries,
@@ -330,7 +312,6 @@ fn write_output(
     reader: &IpaReader,
     output: &Path,
     replacements: &BTreeMap<String, Vec<u8>>,
-    options: Options,
 ) -> Result<usize> {
     let parent = output.parent().filter(|path| !path.as_os_str().is_empty());
     let mut temp = match parent {
@@ -344,19 +325,16 @@ fn write_output(
     .map_err(|error| Error::io("failed to create temporary output", error))?;
     reader
         .rewrite(temp.as_file_mut(), replacements, |name| {
-            !is_excluded_ipa_entry(name, options.keep_watch)
+            !is_excluded_ipa_entry(name)
         })
         .map_err(|error| Error::io("failed to write output IPA", error))?;
 
     let written = IpaReader::open(temp.path())
         .map_err(|error| Error::io("failed to reopen output IPA", error))?;
-    let verification = verify_members(
-        written.members().map(|(name, data)| {
-            data.map(|data| (name.to_owned(), data))
-                .map_err(|error| Error::io(format!("read {name}"), error))
-        }),
-        options.skip_appex,
-    )?;
+    let verification = verify_members(written.members().map(|(name, data)| {
+        data.map(|data| (name.to_owned(), data))
+            .map_err(|error| Error::io(format!("read {name}"), error))
+    }))?;
     if !verification.ok() {
         return Err(Error::Verify(verification));
     }
