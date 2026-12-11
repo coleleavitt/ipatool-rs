@@ -10,31 +10,33 @@ use crate::gourl;
 /// A boxed transport or body error.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// An RFC 7230 token byte, Go's `httpguts.IsTokenRune` on ASCII.
+pub(crate) fn is_token_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(
+            c,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
+
 /// Go's `textproto.CanonicalMIMEHeaderKey`: `content-type` becomes `Content-Type`. Keys
 /// with bytes outside the header token set are returned unchanged, as in Go.
 #[must_use]
 pub fn canonical_header_key(key: &str) -> String {
-    let valid = |c: u8| {
-        c.is_ascii_alphanumeric()
-            || matches!(
-                c,
-                b'!' | b'#'
-                    | b'$'
-                    | b'%'
-                    | b'&'
-                    | b'\''
-                    | b'*'
-                    | b'+'
-                    | b'-'
-                    | b'.'
-                    | b'^'
-                    | b'_'
-                    | b'`'
-                    | b'|'
-                    | b'~'
-            )
-    };
-    if !key.bytes().all(valid) {
+    if !key.bytes().all(is_token_byte) {
         return key.to_owned();
     }
     let mut upper = true;

@@ -387,7 +387,8 @@ impl ModernAdi {
 
 impl Drop for ModernAdi {
     fn drop(&mut self) {
-        let _ = self.close();
+        // Drop cannot report the error; callers that need it call `close` first.
+        self.close().ok();
     }
 }
 

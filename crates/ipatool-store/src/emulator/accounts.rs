@@ -52,6 +52,7 @@ pub(crate) fn account_message(
                 uc.set(0)?;
                 return Ok(true);
             }
+            // Other selectors go to the account object handling below.
             _ => {}
         }
     }

@@ -167,7 +167,8 @@ impl ActionSigner for Signer {
 
 impl Drop for Signer {
     fn drop(&mut self) {
-        let _ = self.close();
+        // Drop cannot report the error; callers that need it call `close` first.
+        self.close().ok();
     }
 }
 

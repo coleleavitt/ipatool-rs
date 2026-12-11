@@ -378,7 +378,8 @@ pub(crate) fn validate_file(spec: &FileSpec, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn hex(bytes: &[u8]) -> String {
+/// Lowercase hexadecimal, Go's `%x` of a byte slice.
+pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     bytes
         .iter()

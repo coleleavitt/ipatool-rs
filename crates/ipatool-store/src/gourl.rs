@@ -6,6 +6,7 @@
 #![allow(dead_code, reason = "the network bridge uses the rest of Go's API")]
 
 use std::collections::BTreeMap;
+// `write!` into a String never fails, so its `fmt::Result` is discarded below.
 use std::fmt::{self, Write as _};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -107,6 +108,7 @@ pub(crate) fn should_escape(c: u8, mode: Encoding) -> bool {
             Encoding::Fragment => return false,
             Encoding::Host | Encoding::Zone => {}
         },
+        // Other bytes fall through to the fragment rule below.
         _ => {}
     }
     !(mode == Encoding::Fragment && matches!(c, b'!' | b'(' | b')' | b'*'))
@@ -620,7 +622,7 @@ fn resolve_path(base: &str, reference: &str) -> String {
 }
 
 /// Go's `path.Clean`.
-fn clean(path: &str) -> String {
+pub(crate) fn clean(path: &str) -> String {
     if path.is_empty() {
         return ".".to_owned();
     }
@@ -648,7 +650,7 @@ fn clean(path: &str) -> String {
 }
 
 /// Go's `path.Join`.
-fn join(elements: &[&str]) -> String {
+pub(crate) fn join(elements: &[&str]) -> String {
     let parts: Vec<&str> = elements.iter().copied().filter(|e| !e.is_empty()).collect();
     if parts.is_empty() {
         return String::new();
@@ -761,6 +763,7 @@ impl Url {
         }
         url.host.clone_from(&self.host);
         url.user.clone_from(&self.user);
+        // The resolved path is validly escaped, as in Go.
         let _ = url.set_path(&resolve_path(
             &self.escaped_path(),
             &reference.escaped_path(),

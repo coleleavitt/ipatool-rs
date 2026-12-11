@@ -74,50 +74,13 @@ pub(crate) fn go_parse_int(text: &str) -> i64 {
     })
 }
 
-/// Go's `path.Clean`.
-pub(crate) fn go_clean(path: &str) -> String {
-    if path.is_empty() {
-        return ".".to_owned();
-    }
-    let rooted = path.starts_with('/');
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if parts.last().is_some_and(|last| *last != "..") {
-                    parts.pop();
-                } else if !rooted {
-                    parts.push("..");
-                }
-            }
-            part => parts.push(part),
-        }
-    }
-    let joined = parts.join("/");
-    match (rooted, joined.is_empty()) {
-        (true, _) => format!("/{joined}"),
-        (false, true) => ".".to_owned(),
-        (false, false) => joined,
-    }
-}
-
-/// Go's `path.Join` of two elements.
-fn go_join(first: &str, second: &str) -> String {
-    match (first.is_empty(), second.is_empty()) {
-        (true, true) => String::new(),
-        (true, false) => go_clean(second),
-        (false, true) => go_clean(first),
-        (false, false) => go_clean(&format!("{first}/{second}")),
-    }
-}
-
 /// Go's `path.Ext`.
 fn go_ext(path: &str) -> &str {
     for (index, byte) in path.bytes().enumerate().rev() {
         match byte {
             b'/' => return "",
             b'.' => return &path[index..],
+            // Keep scanning back through the last element.
             _ => {}
         }
     }
@@ -206,6 +169,7 @@ pub(crate) fn message(uc: &mut Uc, receiver: u64, selector: &str, super_: bool) 
                 let value = uc.obj(receiver)?.prop(selector);
                 return uc.set(value);
             }
+            // Other selectors take the normal method lookup below.
             _ => {}
         }
     }
@@ -625,6 +589,7 @@ fn instance_message(uc: &mut Uc, receiver: u64, class: &str, selector: &str) -> 
         }
         "isWritableFileAtPath:" | "fileExistsAtPath:" | "fileExistsAtPath:isDirectory:" => {
             if selector == "fileExistsAtPath:isDirectory:" && uc.arg(3)? != 0 {
+                // Go ignores this write error.
                 let _ = uc.write_mem(uc.arg(3)?, &[0]);
             }
             uc.set(0)
@@ -1219,7 +1184,7 @@ fn char_set(uc: &Uc, address: u64) -> Result<super::Object> {
 fn scalar_message(uc: &mut Uc, receiver: u64, class: &str, selector: &str) -> Result<()> {
     match selector {
         "stringByAppendingPathComponent:" => {
-            let text = go_join(&string_value(uc, receiver)?, &uc.string(uc.arg(2)?)?);
+            let text = gourl::join(&[&string_value(uc, receiver)?, &uc.string(uc.arg(2)?)?]);
             set_string(uc, text)
         }
         "stringByDeletingPathExtension" => {
@@ -1330,6 +1295,7 @@ fn scalar_message(uc: &mut Uc, receiver: u64, class: &str, selector: &str) -> Re
             let mut bytes = string_value(uc, receiver)?.into_bytes();
             let address = uc.alloc(bytes.len() as u64 + 1)?;
             bytes.push(0);
+            // Go ignores this write error.
             let _ = uc.write_mem(address, &bytes);
             uc.set(address)
         }
@@ -1711,9 +1677,9 @@ mod tests {
 
     #[test]
     fn ports_go_path_helpers() {
-        assert_eq!(go_join("/ipatool", "cache"), "/ipatool/cache");
-        assert_eq!(go_join("a/", "../b"), "b");
-        assert_eq!(go_clean("/../a//b/./c/.."), "/a/b");
+        assert_eq!(gourl::join(&["/ipatool", "cache"]), "/ipatool/cache");
+        assert_eq!(gourl::join(&["a/", "../b"]), "b");
+        assert_eq!(gourl::clean("/../a//b/./c/.."), "/a/b");
         assert_eq!(go_base("/a/b/"), "b");
         assert_eq!(go_base(""), ".");
         assert_eq!(go_base("///"), "/");

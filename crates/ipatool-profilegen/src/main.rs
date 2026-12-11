@@ -131,7 +131,8 @@ fn write_atomically(path: &Path, data: &[u8]) -> Result<(), String> {
         std::fs::rename(&temporary, path)
     };
     write().map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
+        // Best effort: the write error is the one worth reporting.
+        std::fs::remove_file(&temporary).ok();
         format!("write profile artifact {}: {error}", path.display())
     })
 }

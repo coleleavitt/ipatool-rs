@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use super::shim_platform::{Host, TEST_HOST};
 use super::{Machine, ModernAdi, generate_kb_sync};
-use crate::assets;
+use crate::assets::{self, hex};
 
 #[derive(Deserialize)]
 struct Record {
@@ -55,14 +55,6 @@ fn oracle_host() -> Host {
         }),
         now: Rc::new(|| UNIX_EPOCH + Duration::new(1_800_000_000, 123_456_789)),
     }
-}
-
-fn hex(data: &[u8]) -> String {
-    use std::fmt::Write as _;
-    data.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 fn unhex(text: &str) -> Vec<u8> {

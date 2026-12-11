@@ -62,7 +62,8 @@ impl StoreAgent {
                 Ok(agent)
             }
             Err(error) => {
-                let _ = agent.close();
+                // Best effort: the setup error is the one worth reporting.
+                agent.close().ok();
                 Err(error)
             }
         }
@@ -80,7 +81,8 @@ impl StoreAgent {
                 Ok((agent, global))
             }
             Err(error) => {
-                let _ = agent.close();
+                // Best effort: the setup error is the one worth reporting.
+                agent.close().ok();
                 Err(error)
             }
         }
@@ -235,7 +237,8 @@ impl StoreAgent {
 
 impl Drop for StoreAgent {
     fn drop(&mut self) {
-        let _ = self.close();
+        // Drop cannot report the error; callers that need it call `close` first.
+        self.close().ok();
     }
 }
 

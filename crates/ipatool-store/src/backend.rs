@@ -3,7 +3,6 @@
 //! HTTP connection pools.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::io::Read;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -419,7 +418,7 @@ impl Backend {
         if input.operation == "purchase" && bag.is_none() {
             let url = format!(
                 "https://init.itunes.apple.com/bag.xml?guid={}",
-                hex_upper(&hardware)
+                crate::hex(&hardware).to_ascii_uppercase()
             );
             self.execute(Request {
                 url,
@@ -585,13 +584,6 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
                 .and_then(|pair| u8::from_str_radix(pair, 16).ok())
         })
         .collect()
-}
-
-fn hex_upper(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02X}");
-        text
-    })
 }
 
 #[cfg(test)]

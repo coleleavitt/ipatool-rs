@@ -65,6 +65,7 @@ impl MacKeychain {
         match update_item(&query, &attributes) {
             Ok(()) => return Ok(()),
             Err(err) if err.code() != NOT_FOUND => return Err(Error::IosUpdate(err)),
+            // Not found: add the item below instead.
             Err(_) => {}
         }
         // keyring's own `Set`: add with the label and description.

@@ -301,8 +301,6 @@ pub(super) fn le64(data: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::Write as _;
-
     use sha2::{Digest, Sha256};
 
     use super::*;
@@ -399,16 +397,9 @@ mod tests {
                 "{} {} {}",
                 spec.name,
                 data.len(),
-                hex(&Sha256::digest(data))
+                crate::assets::hex(&Sha256::digest(data))
             );
             super::super::validate_file(spec, data).unwrap();
         }
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().fold(String::new(), |mut text, byte| {
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
     }
 }

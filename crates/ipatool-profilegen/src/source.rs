@@ -134,7 +134,8 @@ impl<'c> Source<'c> {
                         weak.insert(dependency.name.clone());
                     }
                 }
-                _ => {}
+                // Re-exported, upward and lazy dependencies are neither weak nor delayed.
+                DependencyKind::ReExport | DependencyKind::Upward | DependencyKind::LazyLoad => {}
             }
         }
         let dependencies: Vec<String> = image
