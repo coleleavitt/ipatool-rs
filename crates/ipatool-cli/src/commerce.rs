@@ -1,5 +1,4 @@
-//! `purchase`, `download` and `list-purchases` (Go `cmd/purchase.go`, `cmd/download.go`,
-//! `cmd/purchases.go`).
+//! `purchase`, `download` and `list-purchases`.
 
 use std::io::IsTerminal as _;
 use std::path::PathBuf;
@@ -362,7 +361,7 @@ pub(crate) fn parse_platform_filter(value: Option<&str>) -> AppResult<Option<Pla
     }
 }
 
-/// What Go's `downloadCmd` carries from one retry to the next.
+/// What a download carries from one attempt to the next.
 struct DownloadState {
     account: Account,
     token_expired: bool,
@@ -445,7 +444,7 @@ pub(crate) async fn download_with_progress(
     unreachable!("the third attempt returns")
 }
 
-/// One run of Go's `downloadCmd` retry callback.
+/// One download attempt: look up the app, purchase when a license is missing, fetch.
 async fn download_attempt(
     request: &DownloadRequest,
     store: &impl Store,

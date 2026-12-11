@@ -173,9 +173,21 @@ pub async fn connect(config: &DeviceConfig, interactive: bool) -> Result<Remote,
         return Err("no device configured; pass --device-host or --device-usb (see `ipatool decrypt-bootstrap --help`)".into());
     }
     let home = std::env::home_dir();
-    let ssh_config = home
-        .as_ref()
-        .and_then(|home| std::fs::read_to_string(home.join(".ssh").join("config")).ok());
+    let ssh_config = match &home {
+        None => None,
+        Some(home) => {
+            let path = home.join(".ssh").join("config");
+            match tokio::fs::read_to_string(&path).await {
+                Ok(text) => Some(text),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                // Connecting without the user's Host settings would pick the wrong host,
+                // port or key without a word.
+                Err(error) => {
+                    return Err(format!("failed to read {}: {error}", path.display()).into());
+                }
+            }
+        }
+    };
     let endpoint = config.endpoint(ssh_config.as_deref(), home.as_deref())?;
     let secrets = Arc::new(CliSecrets {
         interactive,

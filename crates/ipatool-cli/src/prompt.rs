@@ -1,9 +1,9 @@
-//! Terminal prompts (Go `cmd/prompt.go`). Prompts go to stderr so structured output on
+//! Terminal prompts. Prompts go to stderr so structured output on
 //! stdout stays valid; masked input echoes `*` per character.
 
 use std::io::{self, BufRead, Read, Write};
 
-/// Go's `readPrompt`. Errors carry Go's text.
+/// Prints `prompt` to stderr and reads one line (masked: echoing `*`).
 pub fn read_prompt(prompt: &str, masked: bool) -> Result<String, String> {
     let raw_mode = if masked {
         Some(RawMode::enable(io::stdin())?)
@@ -17,7 +17,8 @@ pub fn read_prompt(prompt: &str, masked: bool) -> Result<String, String> {
         .map_err(|err| format!("failed to write prompt: {err}"))?;
     if raw_mode.is_some() {
         let value = read_masked_input(io::stdin().lock(), &mut stderr);
-        let _ = stderr.write_all(b"\r\n");
+        // Only moves the cursor past the masked input; the value matters more than this.
+        stderr.write_all(b"\r\n").ok();
         return value;
     }
     read_line(&mut io::stdin().lock())
@@ -56,6 +57,7 @@ fn read_rune(input: &mut impl Read) -> Result<char, String> {
         match std::str::from_utf8(&bytes[..length]) {
             Ok(text) => return Ok(text.chars().next().unwrap_or('\u{fffd}')),
             Err(err) if err.error_len().is_some() || length == 4 => return Ok('\u{fffd}'),
+            // An incomplete sequence so far: read its next byte.
             Err(_) => {}
         }
     }
@@ -139,11 +141,13 @@ impl<F: std::os::fd::AsFd> RawMode<F> {
 #[cfg(unix)]
 impl<F: std::os::fd::AsFd> Drop for RawMode<F> {
     fn drop(&mut self) {
-        let _ = rustix::termios::tcsetattr(
+        // Drop cannot fail; if restoring fails the terminal is gone anyway.
+        rustix::termios::tcsetattr(
             &self.terminal,
             rustix::termios::OptionalActions::Now,
             &self.original,
-        );
+        )
+        .ok();
     }
 }
 

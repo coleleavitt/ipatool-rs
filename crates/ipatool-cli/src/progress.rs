@@ -31,10 +31,8 @@ pub(crate) struct ProgressEnvironment {
     pub stdout_is_terminal: bool,
 }
 
-/// The fork's `resolveProgressMode`: the flag, then the environment variable. With
-/// neither, upstream Go's behavior stays the default: the bar in an interactive session
-/// (whatever stdout is), else nothing. The fork makes `auto` the default; here it is
-/// only used when asked for.
+/// The flag, then the environment variable. With neither: the bar in an interactive
+/// session (whatever stdout is), else nothing; `auto` is only used when asked for.
 pub(crate) fn resolve_progress_mode(
     flag: Option<&str>,
     env: Option<&str>,
@@ -126,6 +124,18 @@ struct LineState {
     total: i64,
 }
 
+/// Writes progress output and flushes it. Progress is best effort: a closed or full
+/// stderr/stdout must not fail the download it reports on, so write errors are dropped.
+fn emit(out: &mut impl Write, text: &str) {
+    if out
+        .write_all(text.as_bytes())
+        .and_then(|()| out.flush())
+        .is_err()
+    {
+        // Nothing to report to: the stream that failed is the one we report on.
+    }
+}
+
 impl LineState {
     fn phase_name(&self) -> &'static str {
         self.phase.map_or("", Phase::as_str)
@@ -138,7 +148,7 @@ impl LineState {
         line.insert("phase".into(), self.phase_name().into());
         line.extend(fields);
         line.insert("time".into(), crate::output::zerolog_time().into());
-        let _ = writeln!(self.out, "{}", Value::Object(line));
+        emit(&mut self.out, &format!("{}\n", Value::Object(line)));
     }
 }
 
@@ -191,7 +201,7 @@ impl Lines {
                 } else {
                     format!("{phase} {}", format_bytes(state.current))
                 };
-                let _ = writeln!(state.out, "{line}");
+                emit(&mut state.out, &format!("{line}\n"));
             }
         }
     }
@@ -207,9 +217,7 @@ impl Progress for Lines {
         state.last_emit = None;
         match self.format {
             LineFormat::Json => state.json(Map::new()),
-            LineFormat::Plain => {
-                let _ = writeln!(state.out, "{}", phase.as_str());
-            }
+            LineFormat::Plain => emit(&mut state.out, &format!("{}\n", phase.as_str())),
         }
     }
 
@@ -302,8 +310,7 @@ impl ProgressBar {
         if state.total > 0 && state.position >= state.total {
             // OptionClearOnFinish.
             if state.visible {
-                let _ = write!(stdout, "\r\x1b[K");
-                let _ = stdout.flush();
+                emit(&mut stdout, "\r\x1b[K");
                 state.visible = false;
             }
             return;
@@ -324,8 +331,7 @@ impl ProgressBar {
         let elapsed = now.duration_since(state.started).as_secs_f64().max(0.001);
         #[allow(clippy::cast_precision_loss, reason = "display only")]
         let rate = state.position as f64 / elapsed;
-        let _ = write!(
-            stdout,
+        let bar = format!(
             "\r{} {:3.0}% |{}{}| ({}/{}, {}/s)\x1b[K",
             self.description,
             fraction * 100.0,
@@ -335,7 +341,7 @@ impl ProgressBar {
             format_bytes(state.total),
             format_bytes_f(rate),
         );
-        let _ = stdout.flush();
+        emit(&mut stdout, &bar);
         state.visible = true;
     }
 }

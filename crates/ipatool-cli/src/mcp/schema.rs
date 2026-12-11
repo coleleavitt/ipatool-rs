@@ -48,7 +48,7 @@ fn go_shape(value: &mut Value) {
             object.values_mut().for_each(go_shape);
         }
         Value::Array(items) => items.iter_mut().for_each(go_shape),
-        _ => {}
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 
@@ -91,6 +91,7 @@ fn validate_keywords(instance: &Value, schema: &Value) -> Result<(), String> {
                 ));
             }
         }
+        // No `type` keyword, or the single type matched.
         _ => {}
     }
     let Value::Object(object) = instance else {

@@ -270,7 +270,8 @@ async fn run_calls(store: &impl Store, mut jobs: mpsc::UnboundedReceiver<Job>) {
             }
             Err(error) => error_result(format!("{name} failed: {error}")),
         };
-        let _ = reply.send(result);
+        // The request was canceled while the call finished; nobody waits for the result.
+        reply.send(result).ok();
     }
 }
 
