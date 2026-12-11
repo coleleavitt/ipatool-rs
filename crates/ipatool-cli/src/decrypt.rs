@@ -41,7 +41,7 @@ pub struct DecryptArgs {
     /// Decrypt on the jailbroken device set up by `decrypt-bootstrap` instead of offline.
     #[arg(long)]
     on_device: bool,
-    #[command(flatten)]
+    #[command(flatten, next_help_heading = "Device (decrypt --on-device)")]
     device: DeviceArgs,
 }
 

@@ -17,7 +17,7 @@ use crate::output::Output;
 
 #[derive(Args, Clone)]
 pub struct BootstrapArgs {
-    #[command(flatten)]
+    #[command(flatten, next_help_heading = "Device")]
     device: DeviceArgs,
     /// Mint again even when a credential is already saved.
     #[arg(long)]

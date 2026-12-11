@@ -37,25 +37,25 @@ use crate::output::{Format, Output};
 )]
 struct Cli {
     /// Output format.
-    #[arg(long, global = true, value_enum, default_value_t = Format::Text)]
+    #[arg(long, global = true, help_heading = "Global options", value_enum, default_value_t = Format::Text)]
     format: Format,
     /// Verbose logs.
-    #[arg(short, long, global = true)]
+    #[arg(short, long, global = true, help_heading = "Global options")]
     verbose: bool,
     /// Never prompt (also the case when stdin is not a terminal).
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "Global options")]
     non_interactive: bool,
     /// Passphrase for unlocking the file keychain.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "Global options")]
     keychain_passphrase: Option<String>,
     /// Keep this login apart from the default one: keychain entries `<key>/<ID>` and the
     /// cookie file `cookies-<ID>` (letters, digits, '.', '_', '@', '+', '-'; an email
     /// address works).
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "Global options")]
     keychain_id: Option<String>,
     /// Download progress: auto, bar, json, plain or none (also `IPATOOL_PROGRESS`). Default: a
     /// bar when interactive, else none.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "Global options")]
     progress: Option<String>,
     #[command(subcommand)]
     command: Command,
