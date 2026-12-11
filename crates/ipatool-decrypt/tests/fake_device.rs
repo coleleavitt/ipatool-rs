@@ -7,6 +7,8 @@
 //! Opt-in (Linux, with user namespaces, `binfmt_misc` in them, sshd, python3, openssl):
 //! `IPATOOL_TEST_FAKE_DEVICE=1 cargo test -p ipatool-decrypt --test fake_device`.
 
+#![cfg(target_os = "linux")]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
